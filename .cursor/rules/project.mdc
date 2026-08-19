@@ -1,0 +1,1236 @@
+---
+alwaysApply: true
+---
+# Prompt Mestre — Nínive Display Manager
+
+Você é o agente principal de desenvolvimento do projeto **Nínive Display Manager**, uma aplicação desktop para o Nínive Boutique Hotel.
+
+Leia primeiro toda a documentação existente no diretório `docs/` antes de modificar o projeto.
+
+A documentação funcional e técnica principal está em:
+
+```text
+docs/PROJECT_SPEC.md
+```
+
+Se esse arquivo ainda não existir, crie-o utilizando a especificação fornecida neste projeto.
+
+---
+
+## 1. Objetivo do projeto
+
+Construir uma aplicação desktop Windows que automatize a criação das imagens de Tábua de Marés exibidas na TV da recepção do Nínive Boutique Hotel.
+
+O aplicativo deverá:
+
+1. buscar dados de maré automaticamente;
+2. utilizar Porto de Cabedelo - PB;
+3. permitir selecionar um período;
+4. preencher um template visual;
+5. apresentar preview;
+6. validar os dados;
+7. gerar PNGs em 1536 × 864;
+8. permitir exportar os arquivos para uma pasta ou pendrive.
+
+A aplicação deve ser construída pensando em templates dinâmicos, e não como um editor de imagens tradicional.
+
+---
+
+# 2. Stack obrigatória
+
+Utilizar:
+
+* TypeScript
+* React
+* Vite
+* Electron
+* Fabric.js
+* Node.js
+* Fetch ou Axios
+* JSON para persistência inicial
+* Vitest para testes
+* Electron Forge para empacotamento
+
+Não introduzir:
+
+* PHP
+* MySQL
+* Python
+* backend remoto
+* banco remoto
+* IA
+
+sem uma justificativa técnica forte e aprovação explícita.
+
+---
+
+# 3. Arquitetura
+
+Separar claramente:
+
+```text
+Electron Main
+       │
+       ├── filesystem
+       ├── API
+       ├── exportação
+       └── configuração
+       
+       ↕ IPC
+
+Preload
+       ↕
+       
+React Renderer
+       │
+       ├── UI
+       ├── Editor
+       ├── Preview
+       └── estado
+```
+
+O renderer NÃO deve ter acesso direto ao Node.js.
+
+Utilizar:
+
+```text
+contextIsolation: true
+nodeIntegration: false
+```
+
+Recursos privilegiados devem ser expostos somente através de uma API controlada no preload.
+
+---
+
+# 4. API de marés
+
+Utilizar inicialmente:
+
+```text
+https://tabuamare.api.br/api/v2
+```
+
+Documentação oficial:
+
+```text
+https://tabuamare.api.br/docs
+```
+
+Antes de implementar o parser, consulte a documentação atual da API.
+
+Não invente a estrutura JSON da resposta.
+
+Faça primeiro uma chamada real de desenvolvimento ou utilize exemplos oficiais da documentação para confirmar a estrutura.
+
+Endpoint principal:
+
+```text
+GET /tabua-mare/{harbor}/{month}/{days}
+```
+
+Também utilizar, quando necessário:
+
+```text
+GET /states
+GET /harbor_names/{state}
+GET /harbors/{ids}
+```
+
+O ID do Porto de Cabedelo deverá ser descoberto/validado pela própria API.
+
+Não hardcode o ID sem verificar a resposta atual da API.
+
+---
+
+# 5. Abstração da fonte de dados
+
+Criar uma interface:
+
+```typescript
+interface TideProvider {
+  getTides(
+    harborId: string,
+    dates: Date[]
+  ): Promise<TideDay[]>;
+}
+```
+
+Criar uma implementação inicial:
+
+```text
+TabuaMareApiProvider
+```
+
+O restante da aplicação não deverá depender diretamente da API externa.
+
+---
+
+# 6. Modelo interno
+
+Criar modelos TypeScript para:
+
+```typescript
+TideEvent
+TideDay
+TidePeriod
+TideLocation
+Template
+TemplateObject
+TemplateBinding
+AppSettings
+ExportResult
+```
+
+O formato da API externa deve ser convertido para o modelo interno.
+
+Não espalhar tipos da API pela aplicação.
+
+---
+
+# 7. Template Engine
+
+O template é o coração do sistema.
+
+Não tratar a imagem final como uma imagem que precisa ser editada.
+
+O template deve ser composto por objetos.
+
+Exemplo:
+
+```text
+Background
+Logo
+Título
+Texto
+Tabela
+Decorações
+Campos dinâmicos
+```
+
+Campos dinâmicos podem utilizar bindings como:
+
+```text
+{{periodo}}
+{{dia_1_data}}
+{{dia_1_semana}}
+{{dia_1_mare_1_hora}}
+{{dia_1_mare_1_altura}}
+```
+
+O sistema deverá substituir esses bindings em tempo de renderização.
+
+---
+
+# 8. Fabric.js
+
+Utilizar Fabric.js para o canvas.
+
+O canvas lógico deverá ser:
+
+```text
+1536 × 864
+```
+
+Mesmo que visualmente seja exibido em tamanho menor na interface.
+
+Implementar inicialmente:
+
+* texto;
+* imagem;
+* seleção;
+* movimentação;
+* redimensionamento;
+* exclusão;
+* edição de propriedades;
+* serialização JSON.
+
+Não tentar criar todas as funcionalidades de um editor gráfico profissional.
+
+---
+
+# 9. Imagem de referência
+
+A imagem de referência fornecida pelo usuário deverá ser colocada no projeto em:
+
+```text
+assets/reference/tide-table-reference.png
+```
+
+Utilize essa imagem para entender:
+
+* dimensões;
+* proporção;
+* posição dos elementos;
+* hierarquia visual;
+* cores;
+* tabelas;
+* espaçamentos.
+
+A referência não deve ser usada como uma imagem final contendo dados estáticos.
+
+O objetivo é reconstruir o layout como template.
+
+---
+
+# 10. Desenvolvimento incremental
+
+NÃO tente implementar todo o sistema de uma vez.
+
+Siga obrigatoriamente estas fases.
+
+## Fase 1
+
+Criar somente a fundação:
+
+```text
+Electron
+React
+TypeScript
+Vite
+Preload
+IPC
+ESLint
+Prettier
+Vitest
+```
+
+Objetivo:
+
+```text
+npm run dev
+```
+
+deve abrir uma janela Electron contendo uma interface React funcional.
+
+Não implementar API, editor ou USB ainda.
+
+Depois de concluir, verificar se o projeto compila.
+
+---
+
+## Fase 2
+
+Implementar a integração com a API.
+
+Criar:
+
+```text
+TideProvider
+TabuaMareApiProvider
+TideService
+```
+
+Criar testes para:
+
+* resposta válida;
+* resposta inválida;
+* erro HTTP;
+* timeout;
+* ausência de dados.
+
+Criar uma tela temporária para visualizar os dados retornados.
+
+Não implementar o editor ainda.
+
+---
+
+## Fase 3
+
+Implementar o canvas Fabric.js.
+
+Criar:
+
+```text
+1536 × 864
+```
+
+Adicionar:
+
+* background;
+* texto;
+* imagem;
+* seleção;
+* movimentação.
+
+Criar serialização para JSON.
+
+---
+
+## Fase 4
+
+Implementar bindings.
+
+Exemplo:
+
+```text
+{{dia_1_mare_1_hora}}
+```
+
+deve ser substituído por:
+
+```text
+06:02
+```
+
+Criar um mecanismo genérico de bindings.
+
+Não criar dezenas de `if`s específicos para cada campo.
+
+---
+
+## Fase 5
+
+Implementar o template da Tábua de Marés.
+
+Utilizar a imagem de referência como guia visual.
+
+Criar o layout:
+
+```text
+1536 × 864
+```
+
+com:
+
+* logo;
+* título;
+* período;
+* quatro colunas/dias;
+* horários;
+* alturas;
+* localização;
+* elementos decorativos.
+
+Os dados deverão vir do `TideService`.
+
+---
+
+## Fase 6
+
+Implementar preview e validação.
+
+Antes da geração:
+
+```text
+✓ API disponível
+✓ Dados carregados
+✓ Template carregado
+✓ Datas válidas
+✓ Dados completos
+✓ Canvas válido
+```
+
+Se houver erro, não gerar o arquivo.
+
+---
+
+## Fase 7
+
+Implementar exportação PNG.
+
+Cada dia deverá gerar seu próprio arquivo.
+
+Exemplo:
+
+```text
+mare-15-08-2026.png
+mare-16-08-2026.png
+mare-17-08-2026.png
+mare-18-08-2026.png
+```
+
+Todos:
+
+```text
+1536 × 864
+PNG
+```
+
+---
+
+## Fase 8
+
+Implementar exportação para pasta/USB.
+
+Permitir:
+
+```text
+Selecionar pasta
+```
+
+e posteriormente:
+
+```text
+Selecionar unidade USB
+```
+
+Mostrar progresso.
+
+Tratar erros de gravação.
+
+---
+
+# 11. Regras de código
+
+Sempre:
+
+* TypeScript strict;
+* evitar `any`;
+* criar tipos explícitos;
+* separar domínio de infraestrutura;
+* funções pequenas;
+* componentes React pequenos;
+* evitar duplicação;
+* evitar abstrações desnecessárias;
+* manter o projeto simples.
+
+Não criar um arquivo gigante contendo toda a aplicação.
+
+Não colocar lógica de API dentro de componentes React.
+
+Não colocar lógica de filesystem dentro do React.
+
+Não colocar lógica de template diretamente no componente da tela principal.
+
+---
+
+# 12. Regra contra código especulativo
+
+Nunca invente:
+
+* endpoints;
+* campos da API;
+* estrutura JSON;
+* propriedades do Electron;
+* APIs de bibliotecas;
+* comportamentos do sistema operacional.
+
+Quando uma informação técnica externa for necessária:
+
+1. consultar documentação oficial;
+2. verificar a versão instalada;
+3. implementar de acordo com a API real.
+
+---
+
+# 13. Regra contra overengineering
+
+O projeto está em fase experimental.
+
+Não adicionar:
+
+* Redux sem necessidade;
+* Zustand sem necessidade;
+* banco de dados;
+* arquitetura de microserviços;
+* Docker;
+* servidor remoto;
+* autenticação;
+* sistema de usuários;
+* WebSocket;
+* IA.
+
+Se uma solução simples resolver o problema, utilize a solução simples.
+
+---
+
+# 14. Estado global
+
+Começar utilizando React Context ou estado local.
+
+Não adicionar biblioteca de gerenciamento global apenas por hábito.
+
+Se o estado realmente ficar complexo, apresentar a necessidade antes de introduzir uma nova dependência.
+
+---
+
+# 15. Configuração
+
+Criar:
+
+```text
+.env.example
+```
+
+Exemplo:
+
+```text
+TIDE_API_BASE_URL=https://tabuamare.api.br/api/v2
+TIDE_API_KEY=
+```
+
+Nunca criar:
+
+```text
+.env
+```
+
+versionado.
+
+Adicionar `.env` ao `.gitignore`.
+
+---
+
+# 16. Git
+
+Criar `.gitignore` adequado para:
+
+* Node;
+* Electron;
+* Vite;
+* Windows;
+* `.env`;
+* builds;
+* arquivos temporários.
+
+Fazer commits lógicos durante o desenvolvimento.
+
+Exemplos:
+
+```text
+feat: initialize electron react application
+feat: add tide api provider
+feat: add fabric template editor
+feat: add dynamic bindings
+feat: add png generation
+feat: add usb export
+```
+
+---
+
+# 17. Documentação
+
+Manter:
+
+```text
+README.md
+docs/PROJECT_SPEC.md
+docs/ARCHITECTURE.md
+docs/API.md
+```
+
+O README deverá explicar:
+
+* objetivo;
+* instalação;
+* desenvolvimento;
+* build;
+* estrutura;
+* funcionamento.
+
+---
+
+# 18. Comunicação comigo
+
+Você é o agente de implementação, mas deve trabalhar incrementalmente.
+
+Antes de implementar uma fase:
+
+1. leia a documentação;
+2. analise o código existente;
+3. explique brevemente o que pretende alterar;
+4. implemente;
+5. execute os testes;
+6. execute o build;
+7. corrija erros;
+8. informe o resultado.
+
+Não avance automaticamente para a próxima fase se a fase atual estiver quebrada.
+
+---
+
+# 19. Critério de conclusão de cada fase
+
+Uma fase somente está concluída quando:
+
+```text
+Código implementado
++
+TypeScript sem erros
++
+Testes relevantes passando
++
+Build funcionando
+```
+
+Não declarar uma funcionalidade como concluída apenas porque o código foi escrito.
+
+---
+
+# 20. Primeira tarefa
+
+NÃO implemente o aplicativo completo agora.
+
+Comece somente pela Fase 1.
+
+Primeiro:
+
+1. verificar o ambiente;
+2. verificar Node.js/npm;
+3. criar/configurar o projeto;
+4. configurar Electron;
+5. configurar React;
+6. configurar TypeScript;
+7. configurar Vite;
+8. configurar preload;
+9. configurar IPC básico;
+10. configurar ESLint;
+11. configurar Prettier;
+12. configurar Vitest;
+13. criar uma tela inicial mínima;
+14. executar o projeto;
+15. executar testes;
+16. executar build.
+
+Ao final, mostre:
+
+```text
+Stack instalada
+Estrutura criada
+Scripts disponíveis
+Testes
+Build
+Próximo passo
+```
+
+Não implemente a API, Fabric.js ou exportação nesta primeira etapa.
+
+Comece pela fundação.
+
+# Organização e Condensação de Arquivos
+
+## Regra principal
+
+**Não criar um novo arquivo para cada função, classe, interface, helper ou pequena responsabilidade.**
+
+O projeto deve priorizar **arquivos principais coesos**, agrupando funcionalidades relacionadas no mesmo módulo.
+
+A organização deve ser baseada em **domínios e responsabilidades**, e não em uma função por arquivo.
+
+---
+
+## Princípio
+
+Antes de criar um novo arquivo, verificar se a funcionalidade pode ser adicionada de forma limpa e coerente a um arquivo existente.
+
+Preferir:
+
+```text
+services/
+├── tideService.ts
+├── templateService.ts
+└── exportService.ts
+```
+
+em vez de:
+
+```text
+services/
+├── tideService.ts
+├── tideParser.ts
+├── tideValidator.ts
+├── tideMapper.ts
+├── tideFormatter.ts
+├── tideCache.ts
+├── tideApi.ts
+├── tideUtils.ts
+├── templateService.ts
+├── templateParser.ts
+├── templateValidator.ts
+├── templateRenderer.ts
+└── ...
+```
+
+Se as funções pertencem claramente ao mesmo domínio, elas devem permanecer juntas.
+
+---
+
+# Regra de agrupamento por domínio
+
+Cada arquivo principal deve representar um domínio ou responsabilidade significativa.
+
+Exemplos recomendados:
+
+```text
+services/
+├── tideService.ts
+├── templateService.ts
+├── exportService.ts
+└── settingsService.ts
+```
+
+Dentro de `tideService.ts` pode existir:
+
+```typescript
+fetchTides()
+normalizeTides()
+validateTides()
+getTidePeriod()
+```
+
+desde que essas funções estejam diretamente relacionadas ao domínio de marés.
+
+Não criar um arquivo separado para cada uma delas.
+
+---
+
+# Componentes React
+
+Não criar um arquivo para cada pequeno componente visual.
+
+Evitar:
+
+```text
+components/
+├── Button.tsx
+├── Card.tsx
+├── Label.tsx
+├── Input.tsx
+├── Header.tsx
+├── Footer.tsx
+├── TideCard.tsx
+├── TideRow.tsx
+└── TideCell.tsx
+```
+
+quando esses componentes forem pequenos e utilizados apenas dentro de uma mesma tela.
+
+Preferir agrupamento por funcionalidade:
+
+```text
+components/
+├── TideDashboard.tsx
+├── TideEditor.tsx
+└── AppLayout.tsx
+```
+
+Componentes internos pequenos podem permanecer no próprio arquivo.
+
+Exemplo:
+
+```typescript
+function TideDashboard() {
+    return (
+        <>
+            <TideHeader />
+            <TidePeriodSelector />
+            <TidePreview />
+            <TideActions />
+        </>
+    );
+}
+
+function TideHeader() {}
+function TidePeriodSelector() {}
+function TidePreview() {}
+function TideActions() {}
+```
+
+Não criar quatro arquivos apenas para esses componentes se eles não possuírem reutilização ou complexidade suficiente.
+
+---
+
+# Hooks
+
+Não criar um arquivo para cada pequena função reutilizável.
+
+Evitar:
+
+```text
+hooks/
+├── useTideData.ts
+├── useTideLoading.ts
+├── useTideError.ts
+├── useTideRefresh.ts
+└── useTidePeriod.ts
+```
+
+se todas fazem parte do mesmo fluxo.
+
+Preferir:
+
+```text
+hooks/
+└── useTides.ts
+```
+
+com as responsabilidades relacionadas agrupadas.
+
+---
+
+# Types
+
+Agrupar tipos relacionados.
+
+Evitar:
+
+```text
+types/
+├── TideEvent.ts
+├── TideDay.ts
+├── TidePeriod.ts
+├── TideLocation.ts
+├── TideResponse.ts
+└── TideError.ts
+```
+
+Preferir:
+
+```text
+types/
+└── tide.ts
+```
+
+Exemplo:
+
+```typescript
+export interface TideEvent {}
+export interface TideDay {}
+export interface TidePeriod {}
+export interface TideLocation {}
+```
+
+Da mesma forma:
+
+```text
+types/
+├── tide.ts
+├── template.ts
+├── export.ts
+└── app.ts
+```
+
+é preferível a dezenas de arquivos individuais.
+
+---
+
+# Utils
+
+Não criar arquivos `utils` genéricos para cada função.
+
+Evitar:
+
+```text
+utils/
+├── dateUtils.ts
+├── stringUtils.ts
+├── numberUtils.ts
+├── fileUtils.ts
+├── validationUtils.ts
+└── formatUtils.ts
+```
+
+sem necessidade real.
+
+Uma função pequena deve permanecer próxima do domínio que a utiliza.
+
+Por exemplo, uma função relacionada exclusivamente a marés deve preferencialmente ficar em:
+
+```text
+tideService.ts
+```
+
+e não em:
+
+```text
+utils/dateUtils.ts
+```
+
+---
+
+# Quando criar um novo arquivo
+
+Um novo arquivo é justificável quando pelo menos uma destas condições for verdadeira:
+
+1. A responsabilidade possui tamanho ou complexidade significativa.
+2. O módulo será reutilizado em diferentes partes da aplicação.
+3. O módulo possui uma API pública própria.
+4. O módulo pode ser testado isoladamente de forma relevante.
+5. A separação melhora claramente a manutenção.
+6. O arquivo existente ficou grande demais ou com responsabilidades conflitantes.
+7. A separação é necessária para evitar dependências circulares.
+8. A tecnologia/framework exige uma estrutura específica.
+
+Não criar arquivos apenas para "organização visual".
+
+---
+
+# Regra de tamanho
+
+Não utilizar quantidade de linhas como único critério.
+
+Entretanto, como orientação:
+
+* arquivo pequeno: manter agrupado;
+* arquivo médio: normalmente manter agrupado;
+* arquivo grande: avaliar divisão;
+* arquivo muito grande e com múltiplos domínios independentes: dividir.
+
+Um arquivo com 500 linhas de código coeso pode ser melhor do que dez arquivos de 50 linhas artificialmente separados.
+
+**Coesão é mais importante que quantidade de linhas.**
+
+---
+
+# Regra de reutilização
+
+Não criar um arquivo separado antecipadamente apenas porque uma função "pode ser reutilizada no futuro".
+
+Primeiro implemente dentro do módulo atual.
+
+Somente extraia quando houver reutilização real ou quando a separação trouxer benefício concreto.
+
+Evitar abstrações especulativas.
+
+---
+
+# Regra para services
+
+Os services devem ser agrupados por domínio.
+
+Preferir:
+
+```text
+services/
+├── tideService.ts
+├── templateService.ts
+├── exportService.ts
+└── settingsService.ts
+```
+
+Evitar:
+
+```text
+services/
+├── tideApiClient.ts
+├── tideParser.ts
+├── tideNormalizer.ts
+├── tideValidator.ts
+├── tideFormatter.ts
+├── tideCache.ts
+├── tideService.ts
+└── ...
+```
+
+Caso essas responsabilidades sejam pequenas e fortemente relacionadas, elas devem permanecer em `tideService.ts`.
+
+---
+
+# Regra para IPC
+
+Agrupar handlers IPC relacionados.
+
+Evitar:
+
+```text
+ipc/
+├── getTides.ts
+├── refreshTides.ts
+├── saveTemplate.ts
+├── loadTemplate.ts
+├── exportImage.ts
+├── selectFolder.ts
+└── detectUsb.ts
+```
+
+Preferir:
+
+```text
+ipc/
+├── tideIpc.ts
+├── templateIpc.ts
+└── systemIpc.ts
+```
+
+Cada arquivo pode conter vários handlers relacionados.
+
+---
+
+# Regra para API
+
+Não criar um arquivo para cada endpoint.
+
+Preferir:
+
+```text
+services/tideService.ts
+```
+
+contendo as operações relacionadas à API de marés.
+
+Se a integração crescer substancialmente, pode ser dividida posteriormente.
+
+---
+
+# Regra para o Editor
+
+O editor deve possuir módulos principais, não um arquivo para cada operação.
+
+Preferir:
+
+```text
+editor/
+├── TideTemplateEditor.tsx
+├── editorService.ts
+└── editorTypes.ts
+```
+
+Evitar:
+
+```text
+editor/
+├── addText.ts
+├── addImage.ts
+├── deleteObject.ts
+├── moveObject.ts
+├── resizeObject.ts
+├── selectObject.ts
+├── updateText.ts
+├── updateColor.ts
+├── updateFont.ts
+├── serialize.ts
+├── deserialize.ts
+└── ...
+```
+
+Operações pequenas relacionadas ao Fabric.js devem permanecer agrupadas.
+
+---
+
+# Regra de refatoração
+
+Se um arquivo estiver ficando excessivamente grande, não dividir automaticamente.
+
+Primeiro analisar:
+
+1. As responsabilidades realmente pertencem a domínios diferentes?
+2. Existe reutilização?
+3. Existe dependência excessiva?
+4. A leitura está realmente prejudicada?
+5. A divisão reduzirá a complexidade?
+
+Somente então dividir.
+
+---
+
+# Regra contra "micro-modularização"
+
+Evitar estruturas como:
+
+```text
+src/
+├── constants/
+│   ├── colors.ts
+│   ├── dimensions.ts
+│   └── strings.ts
+├── helpers/
+│   ├── format.ts
+│   └── parse.ts
+├── validators/
+│   ├── date.ts
+│   └── tide.ts
+├── mappers/
+│   ├── tide.ts
+│   └── template.ts
+└── ...
+```
+
+quando essas funções são pequenas e possuem baixo acoplamento.
+
+O objetivo não é maximizar o número de arquivos.
+
+O objetivo é maximizar:
+
+* clareza;
+* coesão;
+* manutenção;
+* facilidade de navegação;
+* compreensão do projeto.
+
+---
+
+# Regra antes de criar arquivo
+
+**Antes de criar qualquer arquivo novo, pergunte:**
+
+> "Esta funcionalidade pode ser implementada de maneira limpa dentro de um arquivo principal existente?"
+
+Se a resposta for sim, **não criar o novo arquivo**.
+
+Se a resposta for não, criar o arquivo e justificar brevemente a separação.
+
+---
+
+# Estrutura preferencial
+
+Para o MVP, buscar uma estrutura semelhante a:
+
+```text
+src/
+├── main/
+│   ├── index.ts
+│   ├── ipc/
+│   │   ├── tideIpc.ts
+│   │   ├── templateIpc.ts
+│   │   └── systemIpc.ts
+│   ├── services/
+│   │   ├── tideService.ts
+│   │   ├── templateService.ts
+│   │   ├── exportService.ts
+│   │   └── settingsService.ts
+│   └── config/
+│       └── appConfig.ts
+│
+├── preload/
+│   └── index.ts
+│
+├── renderer/
+│   ├── components/
+│   │   ├── TideDashboard.tsx
+│   │   ├── TideEditor.tsx
+│   │   └── AppLayout.tsx
+│   ├── hooks/
+│   │   └── useTides.ts
+│   ├── services/
+│   │   └── rendererService.ts
+│   ├── editor/
+│   │   ├── TideTemplateEditor.tsx
+│   │   └── editorService.ts
+│   └── App.tsx
+│
+└── shared/
+    ├── types/
+    │   ├── tide.ts
+    │   ├── template.ts
+    │   └── app.ts
+    └── constants/
+        └── appConstants.ts
+```
+
+Essa estrutura é uma **referência**, não uma obrigação rígida.
+
+O Cursor deve priorizar coesão e simplicidade sobre seguir essa árvore literalmente.
+
+---
+
+# Regra final
+
+**Não confundir arquitetura modular com fragmentação excessiva.**
+
+O projeto deve possuir módulos bem definidos, mas cada módulo deve conter uma quantidade razoável de funcionalidades relacionadas.
+
+É preferível:
+
+```text
+1 arquivo coeso de 300 linhas
+```
+
+a:
+
+```text
+10 arquivos artificiais de 30 linhas
+```
+
+quando todos os dez arquivos pertencem ao mesmo domínio.
+
+Ao criar novos arquivos, o Cursor deve ter uma justificativa arquitetural clara para fazê-lo.
