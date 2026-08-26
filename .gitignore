@@ -1,0 +1,29 @@
+# Dependências
+node_modules/
+
+# Builds do Electron Forge e Vite
+.vite/
+out/
+
+# Ambiente local
+.env
+.env.*
+!.env.example
+
+# Logs e cobertura
+*.log
+coverage/
+
+# Arquivos do sistema e editores
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Temporários
+tmp/
+temp/
+*.tmp
