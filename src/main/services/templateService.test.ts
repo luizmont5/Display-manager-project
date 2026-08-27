@@ -56,10 +56,10 @@ describe('TemplateService', () => {
 
     expect(service.applyTextBindings('{{dia_1_mare_1_hora}}', values)).toBe('06:02');
     expect(service.bindingKeys(template)).toEqual(
-      expect.arrayContaining(['periodo', 'local', 'dia_1_data']),
+      expect.arrayContaining(['periodo_extenso', 'dia_1_data', 'dia_1_cabecalho']),
     );
     expect(service.missingBindings(template, values)).toEqual(
-      expect.arrayContaining(['dia_7_mare_4_hora']),
+      expect.arrayContaining(['dia_4_mare_4_hora']),
     );
     expect(await service.load('tide-table')).toEqual(template);
   });
@@ -72,11 +72,30 @@ describe('TemplateService', () => {
     });
   });
 
+  it('impede gerar quando a validação falha', async () => {
+    const service = await createService();
+    const template = await service.load('tide-table');
+    const validation = service.validateGeneration({
+      location: null,
+      result: null,
+      template,
+      startDate: '2026-08-15',
+      endDate: '2026-08-18',
+    });
+
+    expect(validation.ok).toBe(false);
+    expect(validation.checks.find((check) => check.id === 'api')?.ok).toBe(false);
+    expect(validation.checks.find((check) => check.id === 'data')?.ok).toBe(false);
+  });
+
   it('cria o template padrão da tábua na primeira carga', async () => {
     const service = await createService();
     const template = await service.load('tide-table');
 
-    expect(template.objects.length).toBeGreaterThan(4);
+    expect(template.objects.filter((object) => object.type === 'day-box')).toHaveLength(4);
+    expect(template.objects.some((object) => object.id === 'logo')).toBe(true);
+    expect(template.width).toBe(1536);
+    expect(template.height).toBe(864);
     expect(await service.list()).toEqual([
       {
         id: 'tide-table',
@@ -168,11 +187,11 @@ describe('parseTemplate', () => {
 
   it('escala objetos ao mudar a resolução', () => {
     const scaled = scaleTemplate(createEmptyTemplate(), 1920, 1080);
-    const header = scaled.objects.find((object) => object.id === 'header-bar');
+    const title = scaled.objects.find((object) => object.id === 'title');
 
     expect(scaled.width).toBe(1920);
     expect(scaled.height).toBe(1080);
-    expect(header && 'width' in header ? header.width : 0).toBe(1920);
+    expect(title?.left).toBe(960);
   });
 
   it('gera identificadores a partir do nome', () => {

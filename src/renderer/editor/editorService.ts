@@ -1,16 +1,41 @@
-import { Canvas, FabricImage, FabricObject, FabricText, Group, IText, Rect, type TFiller } from 'fabric';
+import {
+  Canvas,
+  FabricImage,
+  FabricObject,
+  FabricText,
+  FixedLayout,
+  Group,
+  IText,
+  LayoutManager,
+  Path,
+  PencilBrush,
+  Rect,
+  Shadow,
+  type TFiller,
+} from 'fabric';
 import {
   applyBindings,
+  BRAND_CREAM,
+  BRAND_INK,
+  BRAND_ORANGE,
+  BRAND_TEAL,
+  BRAND_WHITE,
   DAY_BOX_HEIGHT,
   DAY_BOX_WIDTH,
+  FONT_DISPLAY,
+  FONT_UI,
+  NINIVE_LOGO_SRC,
+  NINIVE_WAVE_SRC,
   dayBoxPrefix,
   getDisplayScale,
   addIsoDays,
   MAX_DAY_BOXES,
+  normalizeHexColor,
   parseTemplate,
   resolveTemplateText,
   TEMPLATE_CANVAS_HEIGHT,
   TEMPLATE_CANVAS_WIDTH,
+  TEMPLATE_COLOR_PALETTE,
   toTemplateObject,
   type DayBoxVariant,
   type SerializableCanvasObject,
@@ -19,6 +44,7 @@ import {
   type TemplateDayBoxObject,
   type TemplateImageObject,
   type TemplateObject,
+  type TemplatePathObject,
   type TemplateRectObject,
   type TemplateTextObject,
 } from '../../shared/types/template';
@@ -120,7 +146,7 @@ export function createEditorCanvas(
   const canvas = new Canvas(element, {
     width,
     height,
-    backgroundColor: '#0f241f',
+    backgroundColor: BRAND_CREAM,
     selection: options?.interactive !== false,
     preserveObjectStacking: true,
     renderOnAddRemove: true,
@@ -383,6 +409,7 @@ export async function hydrateCanvas(
   template: Template,
   options: HydrateOptions = {},
 ): Promise<void> {
+  await ensureBrandFonts();
   const parsed = parseTemplate(template);
   rememberCanvasMeta(canvas, {
     name: parsed.name,
@@ -460,16 +487,23 @@ export function setBackgroundColor(canvas: Canvas, color: string): void {
 export function addText(
   canvas: Canvas,
   text = 'Novo texto',
-  options?: { binding?: string; left?: number; top?: number },
+  options?: {
+    binding?: string;
+    left?: number;
+    top?: number;
+    fontFamily?: string;
+    fill?: string;
+    fontSize?: number;
+  },
 ): IText {
   const object = new IText(text, {
     id: crypto.randomUUID(),
     binding: options?.binding,
     left: options?.left ?? 120,
     top: options?.top ?? 180,
-    fontSize: 32,
-    fontFamily: 'Georgia',
-    fill: '#f4ead6',
+    fontSize: options?.fontSize ?? 32,
+    fontFamily: options?.fontFamily ?? FONT_DISPLAY,
+    fill: options?.fill ?? BRAND_INK,
     objectCaching: false,
   });
 
@@ -505,9 +539,9 @@ export function addDayBox(
     date: options.date,
     width: DAY_BOX_WIDTH * boxScale,
     height: DAY_BOX_HEIGHT * boxScale,
-    fill: '#21463c',
+    fill: BRAND_WHITE,
     eventCount: options.eventCount ?? 4,
-    rx: 22,
+    rx: 16,
     variant: 'standard',
   };
   const group = createDayBoxGroup(box, values);
@@ -522,7 +556,7 @@ export function addDayBox(
 export function addDayBoxes(
   canvas: Canvas,
   count: number,
-  options?: { startDate?: string; values?: BindingValues },
+  options?: { startDate?: string; dates?: string[]; values?: BindingValues },
 ): number {
   const available = MAX_DAY_BOXES - usedDayIndexes(canvas).length;
   const toAdd = Math.min(Math.max(0, Math.floor(count)), available);
@@ -533,11 +567,15 @@ export function addDayBoxes(
   let last: Group | null = null;
   for (let index = 0; index < toAdd; index += 1) {
     const used = usedDayIndexes(canvas);
+    const explicitDate = options?.dates?.[index];
+    const date =
+      explicitDate ||
+      (options?.startDate ? addIsoDays(options.startDate, index) : undefined);
     last = addDayBox(
       canvas,
       {
         dayIndex: nextAvailableDayIndex(used),
-        date: options?.startDate ? addIsoDays(options.startDate, index) : undefined,
+        date,
         select: false,
       },
       options?.values,
@@ -657,28 +695,192 @@ export function moveSelectedLayer(canvas: Canvas, direction: LayerDirection): bo
   return moved;
 }
 
-export async function addImageFromUrl(canvas: Canvas, src: string): Promise<FabricImage> {
+export async function addImageFromUrl(
+  canvas: Canvas,
+  src: string,
+  options?: { left?: number; top?: number; width?: number; height?: number },
+): Promise<FabricImage> {
   const image = await FabricImage.fromURL(src, {}, { id: crypto.randomUUID() });
   const { width, height } = getCanvasMeta(canvas);
-  const maxWidth = width * 0.45;
-  const maxHeight = height * 0.45;
 
-  if (image.width > maxWidth || image.height > maxHeight) {
-    image.scaleToWidth(maxWidth);
-    if (image.getScaledHeight() > maxHeight) {
-      image.scaleToHeight(maxHeight);
+  if (options?.width !== undefined) {
+    image.scaleToWidth(options.width);
+    if (options.height !== undefined && image.getScaledHeight() > options.height) {
+      image.scaleToHeight(options.height);
+    }
+  } else {
+    const maxWidth = width * 0.45;
+    const maxHeight = height * 0.45;
+    if (image.width > maxWidth || image.height > maxHeight) {
+      image.scaleToWidth(maxWidth);
+      if (image.getScaledHeight() > maxHeight) {
+        image.scaleToHeight(maxHeight);
+      }
     }
   }
 
   image.set({
-    left: 180,
-    top: 220,
+    left: options?.left ?? Math.round(width / 2 - image.getScaledWidth() / 2),
+    top: options?.top ?? Math.round(height / 2 - image.getScaledHeight() / 2),
   });
   image.setCoords();
   canvas.add(image);
   canvas.setActiveObject(image);
   canvas.requestRenderAll();
   return image;
+}
+
+export async function addLogo(canvas: Canvas): Promise<FabricImage> {
+  const { width } = getCanvasMeta(canvas);
+  return addImageFromUrl(canvas, NINIVE_LOGO_SRC, {
+    left: Math.round(width / 2 - 24),
+    top: 40,
+    width: 48,
+    height: 32,
+  });
+}
+
+export async function addWaveMark(canvas: Canvas): Promise<FabricImage> {
+  const { width, height } = getCanvasMeta(canvas);
+  return addImageFromUrl(canvas, NINIVE_WAVE_SRC, {
+    left: Math.round(width / 2 - 20),
+    top: Math.round(height * 0.72),
+    width: 40,
+    height: 16,
+  });
+}
+
+export type EditorToolMode = 'select' | 'brush' | 'eyedropper';
+
+export function setEditorToolMode(canvas: Canvas, mode: EditorToolMode): void {
+  const drawing = mode === 'brush';
+  canvas.isDrawingMode = drawing;
+  canvas.selection = mode === 'select';
+  canvas.defaultCursor = mode === 'brush' ? 'crosshair' : mode === 'eyedropper' ? 'copy' : 'default';
+  canvas.forEachObject((object) => {
+    object.selectable = mode === 'select';
+    object.evented = mode === 'select';
+  });
+  if (drawing) {
+    ensurePencilBrush(canvas);
+  }
+  canvas.discardActiveObject();
+  canvas.requestRenderAll();
+}
+
+export function configureBrush(
+  canvas: Canvas,
+  options: { color?: string; width?: number },
+): void {
+  const brush = ensurePencilBrush(canvas);
+  if (options.color !== undefined) {
+    brush.color = options.color;
+  }
+  if (options.width !== undefined) {
+    brush.width = Math.max(1, Math.min(64, options.width));
+  }
+}
+
+export function sampleCanvasColor(canvas: Canvas, clientX: number, clientY: number): string | null {
+  const element = canvas.lowerCanvasEl;
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+
+  const x = Math.floor(((clientX - rect.left) / rect.width) * element.width);
+  const y = Math.floor(((clientY - rect.top) / rect.height) * element.height);
+  if (x < 0 || y < 0 || x >= element.width || y >= element.height) {
+    return null;
+  }
+
+  const ctx = element.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return null;
+  }
+
+  const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
+  return rgbToHex(r, g, b);
+}
+
+export function cropSelectedImage(
+  canvas: Canvas,
+  insetPercent: number,
+): boolean {
+  const active = canvas.getActiveObject();
+  if (!(active instanceof FabricImage)) {
+    return false;
+  }
+
+  const inset = Math.max(0, Math.min(40, insetPercent)) / 100;
+  const naturalWidth = active.width || 1;
+  const naturalHeight = active.height || 1;
+  const cropX = naturalWidth * inset;
+  const cropY = naturalHeight * inset;
+  const cropWidth = naturalWidth * (1 - inset * 2);
+  const cropHeight = naturalHeight * (1 - inset * 2);
+
+  active.set({
+    cropX,
+    cropY,
+    width: cropWidth,
+    height: cropHeight,
+  });
+  active.setCoords();
+  canvas.requestRenderAll();
+  return true;
+}
+
+export function collectCanvasPalette(canvas: Canvas, template?: Template): string[] {
+  const colors = new Set<string>(TEMPLATE_COLOR_PALETTE.map((color) => color.toUpperCase()));
+  colors.add(normalizeHexColor(backgroundToColor(canvas.backgroundColor)));
+  if (template) {
+    for (const color of collectTemplateColorsFromObjects(template.objects)) {
+      colors.add(color);
+    }
+  }
+
+  for (const object of canvas.getObjects()) {
+    if (typeof object.fill === 'string' && object.fill !== 'transparent') {
+      colors.add(normalizeHexColor(object.fill));
+    }
+    if ('stroke' in object && typeof object.stroke === 'string' && object.stroke !== '') {
+      colors.add(normalizeHexColor(object.stroke));
+    }
+  }
+
+  return [...colors].filter((color) => /^#[0-9A-F]{6}$/.test(color));
+}
+
+function ensurePencilBrush(canvas: Canvas): PencilBrush {
+  if (!(canvas.freeDrawingBrush instanceof PencilBrush)) {
+    canvas.freeDrawingBrush = new PencilBrush(canvas);
+  }
+  const brush = canvas.freeDrawingBrush as PencilBrush;
+  brush.color = brush.color || BRAND_INK;
+  brush.width = brush.width || 4;
+  return brush;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const toHex = (value: number) => value.toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+}
+
+function collectTemplateColorsFromObjects(objects: TemplateObject[]): string[] {
+  const colors: string[] = [];
+  for (const object of objects) {
+    if (object.type === 'text' || object.type === 'rect' || object.type === 'day-box') {
+      colors.push(normalizeHexColor(object.fill));
+    }
+    if (object.type === 'path') {
+      if (object.fill && object.fill !== 'transparent') {
+        colors.push(normalizeHexColor(object.fill));
+      }
+      colors.push(normalizeHexColor(object.stroke));
+    }
+  }
+  return colors;
 }
 
 export function removeSelected(canvas: Canvas): number {
@@ -695,7 +897,7 @@ export function removeSelected(canvas: Canvas): number {
 
 export function updateActiveText(
   canvas: Canvas,
-  patch: { text?: string; fontSize?: number; fill?: string; binding?: string },
+  patch: { text?: string; fontSize?: number; fill?: string; binding?: string; fontFamily?: string },
 ): void {
   const active = canvas.getActiveObject();
   if (!(active instanceof IText)) {
@@ -713,6 +915,10 @@ export function updateActiveText(
 
   if (patch.fill !== undefined) {
     active.set('fill', patch.fill);
+  }
+
+  if (patch.fontFamily !== undefined) {
+    active.set('fontFamily', patch.fontFamily);
   }
 
   if (patch.binding !== undefined) {
@@ -755,13 +961,29 @@ function serializeCanvasObject(object: FabricObject): TemplateObject | null {
     return dayBoxFromGroup(object);
   }
 
+  if (object instanceof Path) {
+    return {
+      id: object.id ?? crypto.randomUUID(),
+      type: 'path',
+      left: object.left,
+      top: object.top,
+      scaleX: object.scaleX,
+      scaleY: object.scaleY,
+      angle: object.angle,
+      path: pathDataToString(object.path),
+      fill: typeof object.fill === 'string' ? object.fill : 'transparent',
+      stroke: typeof object.stroke === 'string' ? object.stroke : BRAND_INK,
+      strokeWidth: object.strokeWidth ?? 2,
+    };
+  }
+
   return toTemplateObject(toSerializableObject(object));
 }
 
 async function createFabricObject(
   object: TemplateObject,
   values?: BindingValues,
-): Promise<IText | FabricImage | Rect | Group> {
+): Promise<IText | FabricImage | Rect | Group | Path> {
   if (object.type === 'text') {
     return createTextObject(object, values);
   }
@@ -774,7 +996,43 @@ async function createFabricObject(
     return createDayBoxGroup(object, values);
   }
 
+  if (object.type === 'path') {
+    return createPathObject(object);
+  }
+
   return createImageObject(object);
+}
+
+function createPathObject(object: TemplatePathObject): Path {
+  const path = new Path(object.path, {
+    id: object.id,
+    left: object.left,
+    top: object.top,
+    scaleX: object.scaleX,
+    scaleY: object.scaleY,
+    angle: object.angle,
+    fill: object.fill,
+    stroke: object.stroke,
+    strokeWidth: object.strokeWidth,
+    strokeLineCap: 'round',
+    strokeLineJoin: 'round',
+    objectCaching: false,
+  });
+  path.setCoords();
+  return path;
+}
+
+function pathDataToString(path: Path['path'] | undefined): string {
+  if (!path || path.length === 0) {
+    return '';
+  }
+
+  return path
+    .map((segment) => {
+      const [command, ...values] = segment;
+      return `${command}${values.join(' ')}`.trim();
+    })
+    .join(' ');
 }
 
 function createDayBoxGroup(box: TemplateDayBoxObject, values?: BindingValues): Group {
@@ -784,21 +1042,36 @@ function createDayBoxGroup(box: TemplateDayBoxObject, values?: BindingValues): G
   const eventCount = box.eventCount;
   const prefix = dayBoxPrefix(box.dayIndex, box.date);
   const metrics = boxTextMetrics(variant, width, height);
+  const radius = box.rx ?? (variant === 'compact' ? 10 : 16);
   const children: FabricObject[] =
     variant === 'featured'
-      ? featuredBoxChildren(prefix, values, width, height, eventCount, metrics)
+      ? featuredBoxChildren(prefix, values, width, height, eventCount, metrics, box.fill, radius)
       : variant === 'compact'
-        ? compactBoxChildren(prefix, values, width, height, eventCount, metrics)
-        : standardBoxChildren(prefix, values, width, height, eventCount, metrics);
+        ? compactBoxChildren(prefix, values, width, height, eventCount, metrics, box.fill, radius)
+        : standardBoxChildren(prefix, values, width, height, eventCount, metrics, box.fill, radius);
+
+  const clip = new Rect({
+    width,
+    height,
+    rx: radius,
+    ry: radius,
+    originX: 'center',
+    originY: 'center',
+    absolutePositioned: false,
+  });
 
   const group = new Group(children, {
+    layoutManager: new LayoutManager(new FixedLayout()),
     left: box.left,
     top: box.top,
+    width,
+    height,
     scaleX: 1,
     scaleY: 1,
     angle: box.angle,
     originX: 'left',
     originY: 'top',
+    clipPath: clip,
     subTargetCheck: false,
     interactive: false,
     objectCaching: false,
@@ -817,6 +1090,15 @@ function createDayBoxGroup(box: TemplateDayBoxObject, values?: BindingValues): G
     boxDate: box.date,
     boxVariant: variant,
   });
+  group.set(
+    'shadow',
+    new Shadow({
+      color: 'rgba(27, 35, 33, 0.06)',
+      blur: 16,
+      offsetY: 8,
+      offsetX: 0,
+    }),
+  );
   group.setCoords();
   return group;
 }
@@ -828,34 +1110,57 @@ function standardBoxChildren(
   height: number,
   eventCount: number,
   metrics: BoxTextMetrics,
+  fill: string,
+  radius: number,
 ): FabricObject[] {
+  const headerHeight = Math.max(36, height * (42 / 237));
+  const labelHeight = Math.max(24, height * (32 / 237));
+  const rowGap = Math.max(1, height * (1 / 237));
+  const rowsTop = headerHeight + labelHeight;
+  const rowHeight = (height - rowsTop - rowGap * Math.max(0, eventCount - 1)) / eventCount;
+  const headerFont = Math.max(11, metrics.week);
+  const labelFont = Math.max(10, metrics.tide * 0.67);
+  const rowFont = Math.max(13, metrics.tide);
   const children: FabricObject[] = [
-    lockedRect(0, 0, width, height, '#21463c', Math.max(10, 22 * metrics.scale)),
-    lockedText(boxLabel(`${prefix}_data`, values, 'Data'), metrics.pad, metrics.pad, metrics.date, '#f4ead6', {
+    lockedRect(0, 0, width, height, fill, radius),
+    lockedRect(0, 0, width, headerHeight, BRAND_ORANGE),
+    lockedText(boxLabel(`${prefix}_cabecalho`, values, 'DATA | DIA'), width / 2, headerHeight / 2, headerFont, '#ffffff', {
+      originX: 'center',
+      originY: 'center',
+      fontFamily: FONT_UI,
       fontWeight: 700,
     }),
-    lockedText(
-      boxLabel(`${prefix}_semana`, values, 'Dia da semana'),
-      metrics.pad,
-      metrics.pad + metrics.date + 8 * metrics.scale,
-      metrics.week,
-      '#e6d7b8',
-    ),
-    lockedRect(
-      metrics.pad,
-      metrics.pad + metrics.date + metrics.week + 18 * metrics.scale,
-      width - metrics.pad * 2,
-      Math.max(1, 1.5 * metrics.scale),
-      'rgba(244, 234, 214, 0.35)',
-    ),
+    lockedRect(0, headerHeight, width, labelHeight, fill),
+    lockedText('HORA', width * 0.25, headerHeight + labelHeight / 2, labelFont, BRAND_INK, {
+      originX: 'center',
+      originY: 'center',
+      fontFamily: FONT_UI,
+      fontWeight: 700,
+      opacity: 0.8,
+    }),
+    lockedText('ALTURA (m)', width * 0.75, headerHeight + labelHeight / 2, labelFont, BRAND_INK, {
+      originX: 'center',
+      originY: 'center',
+      fontFamily: FONT_UI,
+      fontWeight: 700,
+      opacity: 0.8,
+    }),
   ];
 
-  const rowsTop = metrics.pad + metrics.date + metrics.week + 28 * metrics.scale;
-  const rowHeight = (height - rowsTop - metrics.pad) / eventCount;
   for (let event = 1; event <= eventCount; event += 1) {
-    const top = rowsTop + (event - 1) * rowHeight;
-    children.push(...tideRow(prefix, values, event, metrics.pad, top, width, metrics.tide));
+    const top = rowsTop + (event - 1) * (rowHeight + rowGap);
+    children.push(...tideRow(prefix, values, event, top, width, rowFont, rowHeight));
+    if (event < eventCount) {
+      children.push(lockedRect(0, top + rowHeight, width, rowGap, fill));
+    }
   }
+
+  children.push(
+    lockedRect(0, 0, width, height, 'transparent', radius, {
+      stroke: BRAND_TEAL,
+      strokeWidth: 1.5,
+    }),
+  );
 
   return children;
 }
@@ -867,65 +1172,10 @@ function featuredBoxChildren(
   height: number,
   eventCount: number,
   metrics: BoxTextMetrics,
+  fill: string,
+  radius: number,
 ): FabricObject[] {
-  const astroHeight = metrics.astro * 3 + 48 * metrics.scale;
-  const children: FabricObject[] = [
-    lockedRect(0, 0, width, height, '#21463c', 28),
-    lockedText(boxLabel(`${prefix}_data`, values, 'Data'), metrics.pad, metrics.pad, metrics.date, '#f4ead6', {
-      fontWeight: 700,
-    }),
-    lockedText(
-      boxLabel(`${prefix}_semana`, values, 'Dia da semana'),
-      metrics.pad,
-      metrics.pad + metrics.date + 10 * metrics.scale,
-      metrics.week,
-      '#e6d7b8',
-    ),
-    lockedRect(
-      metrics.pad,
-      metrics.pad + metrics.date + metrics.week + 24 * metrics.scale,
-      width - metrics.pad * 2,
-      2,
-      'rgba(244, 234, 214, 0.35)',
-    ),
-  ];
-
-  const rowsTop = metrics.pad + metrics.date + metrics.week + 40 * metrics.scale;
-  const rowsBottom = height - astroHeight;
-  const rowHeight = Math.max(metrics.tide + 8, (rowsBottom - rowsTop) / eventCount);
-  for (let event = 1; event <= eventCount; event += 1) {
-    const top = rowsTop + (event - 1) * rowHeight;
-    children.push(...tideRow(prefix, values, event, metrics.pad, top, width, metrics.tide));
-  }
-
-  const astroTop = height - astroHeight + 8 * metrics.scale;
-  children.push(
-    lockedRect(metrics.pad, astroTop - 12 * metrics.scale, width - metrics.pad * 2, 2, 'rgba(244, 234, 214, 0.28)'),
-    lockedText(
-      `Nascer do sol  ${boxLabel(`${prefix}_nascer_sol`, values, '—')}`,
-      metrics.pad,
-      astroTop,
-      metrics.astro,
-      '#f4ead6',
-    ),
-    lockedText(
-      `Pôr do sol  ${boxLabel(`${prefix}_por_sol`, values, '—')}`,
-      width / 2 - 80 * metrics.scale,
-      astroTop,
-      metrics.astro,
-      '#f4ead6',
-    ),
-    lockedText(
-      `Fase lunar  ${boxLabel(`${prefix}_fase_lunar`, values, '—')}`,
-      width - metrics.pad,
-      astroTop,
-      metrics.astro,
-      '#e6d7b8',
-      { originX: 'right' },
-    ),
-  );
-
-  return children;
+  return standardBoxChildren(prefix, values, width, height, eventCount, metrics, fill, radius);
 }
 
 function compactBoxChildren(
@@ -935,58 +1185,42 @@ function compactBoxChildren(
   height: number,
   eventCount: number,
   metrics: BoxTextMetrics,
+  fill: string,
+  radius: number,
 ): FabricObject[] {
-  const children: FabricObject[] = [
-    lockedRect(0, 0, width, height, '#21463c', Math.max(8, 12 * metrics.scale)),
-    lockedText(boxLabel(`${prefix}_data`, values, 'Data'), metrics.pad, metrics.pad, metrics.date, '#f4ead6', {
-      fontWeight: 700,
-    }),
-    lockedText(
-      boxLabel(`${prefix}_semana`, values, 'Dia'),
-      metrics.pad,
-      metrics.pad + metrics.date + 2 * metrics.scale,
-      metrics.week,
-      '#e6d7b8',
-    ),
-  ];
-
-  const rowsTop = metrics.pad + metrics.date + metrics.week + 6 * metrics.scale;
-  const visible = Math.min(eventCount, 4);
-  const rowHeight = (height - rowsTop - metrics.pad) / visible;
-  for (let event = 1; event <= visible; event += 1) {
-    const top = rowsTop + (event - 1) * rowHeight;
-    children.push(
-      lockedText(boxLabel(`${prefix}_mare_${event}_hora`, values, ''), metrics.pad, top, metrics.tide, '#f4ead6'),
-      lockedText(
-        boxLabel(`${prefix}_mare_${event}_tipo`, values, ''),
-        width - metrics.pad,
-        top,
-        metrics.tide,
-        '#e6d7b8',
-        { originX: 'right' },
-      ),
-    );
-  }
-
-  return children;
+  return standardBoxChildren(prefix, values, width, height, Math.min(eventCount, 4), metrics, fill, radius);
 }
 
 function tideRow(
   prefix: string,
   values: BindingValues | undefined,
   event: number,
-  pad: number,
   top: number,
   width: number,
   fontSize: number,
+  rowHeight: number,
 ): FabricObject[] {
+  const hora = boxLabel(`${prefix}_mare_${event}_hora`, values, '—');
+  const altura = boxLabel(`${prefix}_mare_${event}_altura`, values, '—');
+  const tipo = boxLabel(`${prefix}_mare_${event}_tipo`, values, '');
+  const empty = Boolean(values) && (hora === '—' || hora === '');
+  const isHigh = tipo === 'Alta' || (tipo !== 'Baixa' && event % 2 === 1);
+  const fill = empty ? BRAND_WHITE : isHigh ? BRAND_TEAL : BRAND_ORANGE;
+  const textFill = empty ? 'transparent' : '#ffffff';
+
   return [
-    lockedText(boxLabel(`${prefix}_mare_${event}_hora`, values, 'Hora'), pad, top, fontSize, '#f4ead6'),
-    lockedText(boxLabel(`${prefix}_mare_${event}_altura`, values, 'Altura'), width / 2, top, fontSize * 0.9, '#d9e2dc', {
+    lockedRect(0, top, width, rowHeight, fill),
+    lockedText(hora, width * 0.25, top + rowHeight / 2, fontSize, textFill, {
       originX: 'center',
+      originY: 'center',
+      fontFamily: FONT_UI,
+      fontWeight: 600,
     }),
-    lockedText(boxLabel(`${prefix}_mare_${event}_tipo`, values, 'Tipo'), width - pad, top, fontSize * 0.9, '#e6d7b8', {
-      originX: 'right',
+    lockedText(altura, width * 0.75, top + rowHeight / 2, fontSize, textFill, {
+      originX: 'center',
+      originY: 'center',
+      fontFamily: FONT_UI,
+      fontWeight: 600,
     }),
   ];
 }
@@ -1003,10 +1237,10 @@ interface BoxTextMetrics {
 function boxTextMetrics(variant: DayBoxVariant, width: number, height: number): BoxTextMetrics {
   const base =
     variant === 'featured'
-      ? { width: 1440, height: 656, date: 72, week: 28, tide: 34, astro: 22, pad: 48 }
+      ? { width: 1272, height: DAY_BOX_HEIGHT, date: 22, week: 16, tide: 20, astro: 14, pad: 16 }
       : variant === 'compact'
         ? { width: 196, height: 118, date: 16, week: 11, tide: 11, astro: 10, pad: 10 }
-        : { width: DAY_BOX_WIDTH, height: DAY_BOX_HEIGHT, date: 36, week: 18, tide: 22, astro: 16, pad: 28 };
+        : { width: DAY_BOX_WIDTH, height: DAY_BOX_HEIGHT, date: 16, week: 14, tide: 18, astro: 12, pad: 16 };
   const scale = Math.min(width / base.width, height / base.height);
 
   return {
@@ -1034,9 +1268,9 @@ function dayBoxFromGroup(object: Group): TemplateDayBoxObject {
     variant,
     width: Math.max(72, (object.boxWidth ?? DAY_BOX_WIDTH) * (object.scaleX || 1)),
     height: Math.max(72, (object.boxHeight ?? DAY_BOX_HEIGHT) * (object.scaleY || 1)),
-    fill: object.boxFill ?? '#21463c',
+    fill: object.boxFill ?? BRAND_WHITE,
     eventCount: object.eventCount ?? 4,
-    rx: variant === 'compact' ? 12 : 22,
+    rx: variant === 'compact' ? 10 : 16,
   };
 }
 
@@ -1054,17 +1288,24 @@ function lockedText(
   top: number,
   fontSize: number,
   fill: string,
-  extra?: { originX?: 'left' | 'center' | 'right'; fontWeight?: string | number },
+  extra?: {
+    originX?: 'left' | 'center' | 'right';
+    originY?: 'top' | 'center';
+    fontWeight?: string | number;
+    fontFamily?: string;
+    opacity?: number;
+  },
 ): FabricText {
   return new FabricText(text, {
     left,
     top,
     fontSize,
     fill,
-    fontFamily: 'Georgia',
+    fontFamily: extra?.fontFamily ?? FONT_UI,
     fontWeight: extra?.fontWeight ?? 'normal',
     originX: extra?.originX ?? 'left',
-    originY: 'top',
+    originY: extra?.originY ?? 'top',
+    opacity: extra?.opacity ?? 1,
     selectable: false,
     evented: false,
     objectCaching: false,
@@ -1078,6 +1319,7 @@ function lockedRect(
   height: number,
   fill: string,
   rx = 0,
+  extra?: { stroke?: string; strokeWidth?: number },
 ): Rect {
   return new Rect({
     left,
@@ -1089,7 +1331,9 @@ function lockedRect(
     ry: rx,
     originX: 'left',
     originY: 'top',
-    strokeWidth: 0,
+    stroke: extra?.stroke,
+    strokeWidth: extra?.strokeWidth ?? 0,
+    strokeUniform: true,
     selectable: false,
     evented: false,
     objectCaching: false,
@@ -1142,6 +1386,9 @@ function createTextObject(object: TemplateTextObject, values?: BindingValues): I
     fontSize: object.fontSize,
     fontFamily: object.fontFamily,
     fill: object.fill,
+    originX: object.originX ?? 'left',
+    fontWeight: object.fontWeight ?? 'normal',
+    charSpacing: object.charSpacing,
     objectCaching: false,
   });
 }
@@ -1186,8 +1433,35 @@ async function createImageObject(object: TemplateImageObject): Promise<FabricIma
   return image;
 }
 
+async function ensureBrandFonts(): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts) {
+    return;
+  }
+
+  await Promise.all([
+    document.fonts.load(`400 36px "${FONT_DISPLAY}"`),
+    document.fonts.load(`700 52px "${FONT_DISPLAY}"`),
+    document.fonts.load(`600 18px "${FONT_UI}"`),
+    document.fonts.load(`700 14px "${FONT_UI}"`),
+  ]).catch(() => undefined);
+  await document.fonts.ready.catch(() => undefined);
+}
+
 function backgroundToColor(background: string | TFiller | null): string {
-  return typeof background === 'string' && background.trim() !== '' ? background : '#0f241f';
+  return typeof background === 'string' && background.trim() !== '' ? background : BRAND_CREAM;
+}
+
+function textStyleValue(object: FabricObject, key: 'fontWeight' | 'charSpacing'): string | number | undefined {
+  if (!(key in object)) {
+    return undefined;
+  }
+
+  const value = (object as unknown as Record<string, unknown>)[key];
+  if (typeof value === 'string' || typeof value === 'number') {
+    return value;
+  }
+
+  return undefined;
 }
 
 function toSerializableObject(object: FabricObject): SerializableCanvasObject {
@@ -1208,6 +1482,13 @@ function toSerializableObject(object: FabricObject): SerializableCanvasObject {
         ? object.fontFamily
         : undefined,
     fill: 'fill' in object ? object.fill : undefined,
+    originX:
+      object.originX === 'left' || object.originX === 'center' || object.originX === 'right'
+        ? object.originX
+        : undefined,
+    fontWeight: textStyleValue(object, 'fontWeight'),
+    charSpacing:
+      'charSpacing' in object && typeof object.charSpacing === 'number' ? object.charSpacing : undefined,
     width: object.width,
     height: object.height,
     rx: 'rx' in object && typeof object.rx === 'number' ? object.rx : undefined,
@@ -1219,6 +1500,13 @@ function toSerializableObject(object: FabricObject): SerializableCanvasObject {
     boxDate: object.boxDate,
     boxVariant: object.boxVariant,
     date: object.boxDate,
+    path: object instanceof Path ? pathDataToString(object.path) : undefined,
+    stroke:
+      'stroke' in object && typeof object.stroke === 'string' ? object.stroke : undefined,
+    strokeWidth:
+      'strokeWidth' in object && typeof object.strokeWidth === 'number'
+        ? object.strokeWidth
+        : undefined,
     getSrc: object instanceof FabricImage ? (filtered) => object.getSrc(filtered) : undefined,
   };
 }

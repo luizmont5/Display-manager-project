@@ -6,18 +6,22 @@ import {
   addIsoDays,
   buildTideBindings,
   CANVAS_SIZE_PRESETS,
+  collectTemplateColors,
   createLayoutTemplate,
   createTideTableTemplate,
+  EDITOR_FONT_FAMILIES,
   formatCanvasSize,
   formatIsoDate,
   getDisplayScale,
   isTemplateError,
+  listBindingFieldPresets,
   MAX_DAY_BOXES,
   monthIsoDates,
   scaleTemplate,
   sizePresetMatching,
   TEMPLATE_CANVAS_HEIGHT,
   TEMPLATE_CANVAS_WIDTH,
+  tvIsoDates,
   weekIsoDates,
   type Template,
   type TemplateLayoutId,
@@ -25,9 +29,13 @@ import {
 import {
   addDayBoxes,
   addImageFromUrl,
+  addLogo,
   addText,
+  addWaveMark,
   applyDisplayScale,
+  configureBrush,
   createEditorCanvas,
+  cropSelectedImage,
   enableAlignmentGuides,
   getSelectedDayBox,
   hydrateCanvas,
@@ -37,16 +45,19 @@ import {
   refitDayBoxGroup,
   rememberCanvasMeta,
   removeSelected,
+  sampleCanvasColor,
   serializeCanvas,
   setBackgroundColor,
+  setEditorToolMode,
   updateActiveText,
   updateSelectedDayBox,
   usedDayIndexes,
+  type EditorToolMode,
   type LayerDirection,
 } from './editorService';
 
 type Selection =
-  | { kind: 'text'; text: string; fontSize: number; fill: string }
+  | { kind: 'text'; text: string; fontSize: number; fill: string; fontFamily: string }
   | { kind: 'day-box'; dayIndex: number; eventCount: number; date?: string }
   | { kind: 'image' }
   | { kind: 'object' };
@@ -77,21 +88,63 @@ export function TideTemplateEditor() {
     width: TEMPLATE_CANVAS_WIDTH,
     height: TEMPLATE_CANVAS_HEIGHT,
   });
-  const [background, setBackground] = useState('#0f241f');
+  const [background, setBackground] = useState('#FAF6F0');
   const [previewWithData, setPreviewWithData] = useState(true);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [hasActiveObject, setHasActiveObject] = useState(false);
   const [dayBoxCount, setDayBoxCount] = useState(0);
   const [boxesToAdd, setBoxesToAdd] = useState(1);
   const [boxStartDate, setBoxStartDate] = useState(startDate);
+  const [boxDates, setBoxDates] = useState<string[]>([startDate]);
   const [status, setStatus] = useState('Clique em uma box de dia para mover ou alterar o conteúdo.');
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
   const showGuidesRef = useRef(true);
+  const [toolMode, setToolMode] = useState<EditorToolMode>('select');
+  const toolModeRef = useRef<EditorToolMode>('select');
+  const [brushColor, setBrushColor] = useState('#1B2321');
+  const [brushWidth, setBrushWidth] = useState(4);
+  const [cropInset, setCropInset] = useState(10);
+  const [textDefaults, setTextDefaults] = useState({
+    fontFamily: 'Cormorant Garamond',
+    fill: '#1B2321',
+    fontSize: 32,
+  });
+  const [bindingFieldKey, setBindingFieldKey] = useState('dia_1_mare_1_hora');
+  const [paletteDraft, setPaletteDraft] = useState<Template>(createTideTableTemplate());
+  const bindingValues = useMemo(() => (result ? buildTideBindings(result.period) : {}), [result]);
+  const bindingValuesRef = useRef(bindingValues);
+  const loadedDays = result?.period.days ?? [];
+  const bindingFieldPresets = useMemo(() => {
+    const boxes = paletteDraft.objects.filter(
+      (object): object is Extract<Template['objects'][number], { type: 'day-box' }> =>
+        object.type === 'day-box',
+    );
+    const dayCount = boxes.reduce((max, box) => Math.max(max, box.dayIndex), 0);
+    const eventCount = boxes.reduce((max, box) => Math.max(max, box.eventCount), 0) || 4;
+    return listBindingFieldPresets(dayCount, eventCount);
+  }, [paletteDraft]);
+  const paletteColors = useMemo(() => collectTemplateColors(paletteDraft), [paletteDraft]);
+
+  const syncBoxDatesFromStart = useCallback((start: string, count: number) => {
+    const nextCount = Math.min(MAX_DAY_BOXES, Math.max(1, count));
+    setBoxDates(Array.from({ length: nextCount }, (_, index) => addIsoDays(start, index)));
+  }, []);
+
+  useEffect(() => {
+    if (!bindingFieldPresets.some((field) => field.key === bindingFieldKey)) {
+      setBindingFieldKey(bindingFieldPresets[0]?.key ?? 'periodo');
+    }
+  }, [bindingFieldKey, bindingFieldPresets]);
+
+  useEffect(() => {
+    toolModeRef.current = toolMode;
+  }, [toolMode]);
 
   const applyDraft = (next: Template) => {
     draftRef.current = next;
+    setPaletteDraft(next);
     setTemplateName(next.name);
     setCanvasSize({ width: next.width, height: next.height });
     setBackground(next.background);
@@ -101,9 +154,6 @@ export function TideTemplateEditor() {
     applyDraft(next);
     setSaved(false);
   };
-  const bindingValues = useMemo(() => (result ? buildTideBindings(result.period) : {}), [result]);
-  const bindingValuesRef = useRef(bindingValues);
-  const loadedDays = result?.period.days ?? [];
 
   useEffect(() => {
     bindingValuesRef.current = bindingValues;
@@ -136,7 +186,7 @@ export function TideTemplateEditor() {
         );
       }
       setBackground(
-        typeof canvas.backgroundColor === 'string' ? canvas.backgroundColor : '#0f241f',
+        typeof canvas.backgroundColor === 'string' ? canvas.backgroundColor : '#FAF6F0',
       );
       setDayBoxCount(usedDayIndexes(canvas).length);
     },
@@ -188,7 +238,8 @@ export function TideTemplateEditor() {
           kind: 'text',
           text: active.text ?? '',
           fontSize: active.fontSize ?? 32,
-          fill: typeof active.fill === 'string' ? active.fill : '#f4ead6',
+          fill: typeof active.fill === 'string' ? active.fill : '#1B2321',
+          fontFamily: active.fontFamily ?? 'Cormorant Garamond',
         });
         return;
       }
@@ -215,9 +266,38 @@ export function TideTemplateEditor() {
       syncSelection();
     };
 
+    const handlePathCreated = (event: { path?: { id?: string; set?: (key: string, value: string) => void } }) => {
+      if (event.path && !event.path.id) {
+        event.path.set?.('id', crypto.randomUUID());
+      }
+      handleChange();
+    };
+
+    const handleMouseDown = (event: { e: Event }) => {
+      if (toolModeRef.current !== 'eyedropper') {
+        return;
+      }
+      const native = event.e;
+      if (!(native instanceof MouseEvent)) {
+        return;
+      }
+      const color = sampleCanvasColor(canvas, native.clientX, native.clientY);
+      if (!color) {
+        return;
+      }
+      setBrushColor(color);
+      setTextDefaults((current) => ({ ...current, fill: color }));
+      configureBrush(canvas, { color });
+      setStatus(`Cor amostrada: ${color}`);
+      setToolMode('select');
+      setEditorToolMode(canvas, 'select');
+    };
+
     canvas.on('object:modified', handleChange);
     canvas.on('object:added', handleChange);
     canvas.on('object:removed', handleChange);
+    canvas.on('path:created', handlePathCreated);
+    canvas.on('mouse:down', handleMouseDown);
     canvas.on('selection:created', syncSelection);
     canvas.on('selection:updated', syncSelection);
     canvas.on('selection:cleared', () => {
@@ -299,6 +379,8 @@ export function TideTemplateEditor() {
       canvas.off('object:modified', handleChange);
       canvas.off('object:added', handleChange);
       canvas.off('object:removed', handleChange);
+      canvas.off('path:created', handlePathCreated);
+      canvas.off('mouse:down', handleMouseDown);
       canvas.off('selection:created', syncSelection);
       canvas.off('selection:updated', syncSelection);
       canvasRef.current = null;
@@ -358,6 +440,8 @@ export function TideTemplateEditor() {
 
       previewRef.current = enabled;
       setPreviewWithData(enabled);
+      setToolMode('select');
+      setEditorToolMode(canvas, 'select');
       await renderDraft(canvas, enabled);
       setSelected(null);
       setHasActiveObject(false);
@@ -376,18 +460,22 @@ export function TideTemplateEditor() {
         return;
       }
 
-      const dates = Array.from({ length: boxesToAdd }, (_, index) => addIsoDays(boxStartDate, index));
+      const dates =
+        boxDates.length >= boxesToAdd
+          ? boxDates.slice(0, boxesToAdd)
+          : Array.from({ length: boxesToAdd }, (_, index) => addIsoDays(boxStartDate, index));
       const loaded = await ensureDates(dates);
       const values = loaded ? buildTideBindings(loaded.period) : bindingValues;
       const added = addDayBoxes(canvas, boxesToAdd, {
         startDate: boxStartDate,
+        dates,
         values,
       });
       persistCanvas(
         canvas,
         added === 1
           ? 'Box adicionada. Selecione para trocar a data ou a camada.'
-          : `${added} boxes adicionadas, a partir de ${formatIsoDate(boxStartDate)}.`,
+          : `${added} boxes adicionadas, a partir de ${formatIsoDate(dates[0] ?? boxStartDate)}.`,
       );
     });
   };
@@ -396,7 +484,13 @@ export function TideTemplateEditor() {
     withCanvas(async (canvas) => {
       const origin = boxStartDate || startDate;
       const dates =
-        layout === 'month' ? monthIsoDates(origin) : layout === 'week' ? weekIsoDates(origin) : [origin];
+        layout === 'month'
+          ? monthIsoDates(origin)
+          : layout === 'week'
+            ? weekIsoDates(origin)
+            : layout === 'tv'
+              ? tvIsoDates(origin)
+              : [origin];
       const loaded = await ensureDates(dates);
       const values = loaded ? buildTideBindings(loaded.period) : bindingValues;
       const template = createLayoutTemplate(layout, dates, {
@@ -404,6 +498,9 @@ export function TideTemplateEditor() {
         height: draftRef.current.height,
         name: draftRef.current.name,
       });
+      setBoxesToAdd(Math.min(MAX_DAY_BOXES, Math.max(1, dates.length)));
+      setBoxStartDate(dates[0] ?? origin);
+      syncBoxDatesFromStart(dates[0] ?? origin, dates.length);
       applyDraft(template);
       await hydrateCanvas(canvas, template, {
         values: previewRef.current ? values : undefined,
@@ -413,9 +510,11 @@ export function TideTemplateEditor() {
         canvas,
         layout === 'day'
           ? 'Layout de um dia aplicado. A box ocupa a tela e mostra sol e fase lunar.'
-          : layout === 'week'
-            ? 'Layout de 7 dias aplicado.'
-            : 'Layout do mês aplicado. As boxes cabem no canvas automaticamente.',
+          : layout === 'tv'
+            ? 'Layout da recepção aplicado: quatro colunas com horários e alturas.'
+            : layout === 'week'
+              ? 'Layout de 7 dias aplicado.'
+              : 'Layout do mês aplicado. As boxes cabem no canvas automaticamente.',
       );
     });
   };
@@ -557,7 +656,7 @@ export function TideTemplateEditor() {
 
   const handleRestore = () => {
     withCanvas(async (canvas) => {
-      const restored = createLayoutTemplate('week', [], {
+      const restored = createLayoutTemplate('tv', [], {
         width: draftRef.current.width,
         height: draftRef.current.height,
         name: templateName.trim() || draftRef.current.name,
@@ -567,7 +666,7 @@ export function TideTemplateEditor() {
       setPreviewWithData(true);
       await renderDraft(canvas, true);
       setSaved(false);
-      setStatus('Layout padrão de 7 dias restaurado nesta resolução. Salve para gravar.');
+      setStatus('Layout padrão da recepção (4 dias) restaurado nesta resolução. Salve para gravar.');
       setError(null);
     });
   };
@@ -706,6 +805,9 @@ export function TideTemplateEditor() {
                 <button type="button" onClick={() => void handleApplyLayout('day')}>
                   1 dia
                 </button>
+                <button type="button" onClick={() => void handleApplyLayout('tv')}>
+                  4 dias
+                </button>
                 <button type="button" onClick={() => void handleApplyLayout('week')}>
                   7 dias
                 </button>
@@ -725,9 +827,19 @@ export function TideTemplateEditor() {
                   max={MAX_DAY_BOXES}
                   value={boxesToAdd}
                   disabled={previewWithData}
-                  onChange={(event) =>
-                    setBoxesToAdd(Math.min(MAX_DAY_BOXES, Math.max(1, Number(event.target.value) || 1)))
-                  }
+                  onChange={(event) => {
+                    const nextCount = Math.min(
+                      MAX_DAY_BOXES,
+                      Math.max(1, Number(event.target.value) || 1),
+                    );
+                    setBoxesToAdd(nextCount);
+                    setBoxDates((previous) => {
+                      const start = previous[0] ?? boxStartDate;
+                      return Array.from({ length: nextCount }, (_, index) => {
+                        return previous[index] ?? addIsoDays(start, index);
+                      });
+                    });
+                  }}
                 />
               </label>
               <label className="stack-field">
@@ -736,29 +848,52 @@ export function TideTemplateEditor() {
                   type="date"
                   value={boxStartDate}
                   disabled={previewWithData}
-                  onChange={(event) => setBoxStartDate(event.target.value)}
+                  onChange={(event) => {
+                    setBoxStartDate(event.target.value);
+                    syncBoxDatesFromStart(event.target.value, boxesToAdd);
+                  }}
                 />
               </label>
               {loadedDays.length > 0 ? (
-                <label className="stack-field">
-                  Ou use um dia carregado
-                  <select
-                    value={loadedDays.some((day) => day.date === boxStartDate) ? boxStartDate : ''}
-                    disabled={previewWithData}
-                    onChange={(event) => {
-                      if (event.target.value) {
-                        setBoxStartDate(event.target.value);
-                      }
-                    }}
-                  >
-                    <option value="">Selecionar data carregada</option>
-                    {loadedDays.map((day) => (
-                      <option key={day.date} value={day.date}>
-                        {formatIsoDate(day.date)} · {day.weekday}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="stack-field">
+                  <span>{boxesToAdd === 1 ? 'Ou use um dia carregado' : 'Ou use dias carregados'}</span>
+                  {Array.from({ length: boxesToAdd }, (_, index) => {
+                    const current = boxDates[index] ?? addIsoDays(boxStartDate, index);
+                    return (
+                      <label key={`loaded-day-${index}`} className="stack-field">
+                        {boxesToAdd > 1 ? `Dia ${index + 1}` : 'Data carregada'}
+                        <select
+                          value={loadedDays.some((day) => day.date === current) ? current : ''}
+                          disabled={previewWithData}
+                          onChange={(event) => {
+                            const nextDate = event.target.value;
+                            if (!nextDate) {
+                              return;
+                            }
+                            setBoxDates((previous) => {
+                              const next = Array.from(
+                                { length: boxesToAdd },
+                                (_, slot) => previous[slot] ?? addIsoDays(boxStartDate, slot),
+                              );
+                              next[index] = nextDate;
+                              return next;
+                            });
+                            if (index === 0) {
+                              setBoxStartDate(nextDate);
+                            }
+                          }}
+                        >
+                          <option value="">Selecionar data carregada</option>
+                          {loadedDays.map((day) => (
+                            <option key={`${index}-${day.date}`} value={day.date}>
+                              {formatIsoDate(day.date)} · {day.weekday}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
               ) : null}
               <button
                 type="button"
@@ -777,7 +912,13 @@ export function TideTemplateEditor() {
                       if (!ensureEditable()) {
                         return;
                       }
-                      addText(canvas, '{{periodo}}', { binding: 'periodo', left: 56, top: 124 });
+                      addText(canvas, '{{periodo}}', {
+                        binding: 'periodo',
+                        left: 56,
+                        top: 124,
+                        fontFamily: textDefaults.fontFamily,
+                        fill: textDefaults.fill,
+                      });
                       persistCanvas(canvas, 'Campo de período adicionado.');
                     })
                   }
@@ -792,7 +933,13 @@ export function TideTemplateEditor() {
                       if (!ensureEditable()) {
                         return;
                       }
-                      addText(canvas, '{{local}}', { binding: 'local', left: 820, top: 124 });
+                      addText(canvas, '{{local}}', {
+                        binding: 'local',
+                        left: 820,
+                        top: 124,
+                        fontFamily: textDefaults.fontFamily,
+                        fill: textDefaults.fill,
+                      });
                       persistCanvas(canvas, 'Campo de local adicionado.');
                     })
                   }
@@ -800,6 +947,43 @@ export function TideTemplateEditor() {
                   Local
                 </button>
               </div>
+              <label className="stack-field">
+                Campo individual da API
+                <select
+                  value={bindingFieldKey}
+                  disabled={previewWithData}
+                  onChange={(event) => setBindingFieldKey(event.target.value)}
+                >
+                  {bindingFieldPresets.map((field) => (
+                    <option key={field.key} value={field.key}>
+                      {field.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={previewWithData}
+                onClick={() =>
+                  withCanvas((canvas) => {
+                    if (!ensureEditable()) {
+                      return;
+                    }
+                    const preset = bindingFieldPresets.find((field) => field.key === bindingFieldKey);
+                    addText(canvas, `{{${bindingFieldKey}}}`, {
+                      binding: bindingFieldKey,
+                      left: 80 + Math.random() * 40,
+                      top: 220 + Math.random() * 40,
+                      fontFamily: textDefaults.fontFamily,
+                      fill: textDefaults.fill,
+                      fontSize: textDefaults.fontSize,
+                    });
+                    persistCanvas(canvas, `Campo "${preset?.label ?? bindingFieldKey}" adicionado.`);
+                  })
+                }
+              >
+                Inserir campo
+              </button>
               {selected?.kind === 'day-box' ? (
                 <DayBoxForm
                   selected={selected}
@@ -830,21 +1014,161 @@ export function TideTemplateEditor() {
                 <SelectedTextForm
                   selected={selected}
                   disabled={previewWithData}
+                  palette={paletteColors}
                   onChange={(patch) =>
                     withCanvas((canvas) => {
                       updateActiveText(canvas, patch);
                       persistCanvas(canvas, 'Texto atualizado.');
                       setSelected({ ...selected, ...patch });
+                      if (patch.fontFamily || patch.fill || patch.fontSize) {
+                        setTextDefaults((current) => ({
+                          ...current,
+                          fontFamily: patch.fontFamily ?? current.fontFamily,
+                          fill: patch.fill ?? current.fill,
+                          fontSize: patch.fontSize ?? current.fontSize,
+                        }));
+                      }
                     })
                   }
                 />
               ) : selected?.kind === 'image' ? (
-                <p className="field-hint">
-                  Imagem selecionada. Use as camadas para posicioná-la atrás ou na frente das boxes.
-                </p>
+                <div className="selected-form">
+                  <p className="field-hint">
+                    Imagem selecionada. Ajuste o recorte ou use as camadas para posicioná-la.
+                  </p>
+                  <label className="stack-field">
+                    Recorte (margem %)
+                    <input
+                      type="range"
+                      min={0}
+                      max={30}
+                      value={cropInset}
+                      disabled={previewWithData}
+                      onChange={(event) => setCropInset(Number(event.target.value))}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={previewWithData}
+                    onClick={() =>
+                      withCanvas((canvas) => {
+                        if (!ensureEditable()) {
+                          return;
+                        }
+                        if (cropSelectedImage(canvas, cropInset)) {
+                          persistCanvas(canvas, `Imagem recortada (${cropInset}% de margem).`);
+                        } else {
+                          setError('Selecione uma imagem para recortar.');
+                        }
+                      })
+                    }
+                  >
+                    Aplicar recorte
+                  </button>
+                </div>
               ) : (
-                <p className="field-hint">Selecione uma box no canvas para editar a data e as marés.</p>
+                <p className="field-hint">Selecione um texto, imagem ou box no canvas.</p>
               )}
+            </section>
+            <section className="editor-side-section">
+              <h2>Pincel e ferramentas</h2>
+              <div className="editor-side-actions">
+                <button
+                  type="button"
+                  className={toolMode === 'select' ? 'is-active-tool' : ''}
+                  disabled={previewWithData}
+                  onClick={() =>
+                    withCanvas((canvas) => {
+                      if (!ensureEditable()) {
+                        return;
+                      }
+                      setToolMode('select');
+                      setEditorToolMode(canvas, 'select');
+                      setStatus('Modo seleção.');
+                    })
+                  }
+                >
+                  Selecionar
+                </button>
+                <button
+                  type="button"
+                  className={toolMode === 'brush' ? 'is-active-tool' : ''}
+                  disabled={previewWithData}
+                  onClick={() =>
+                    withCanvas((canvas) => {
+                      if (!ensureEditable()) {
+                        return;
+                      }
+                      setToolMode('brush');
+                      setEditorToolMode(canvas, 'brush');
+                      configureBrush(canvas, { color: brushColor, width: brushWidth });
+                      setStatus('Pincel ativo. Desenhe no canvas.');
+                    })
+                  }
+                >
+                  Pincel
+                </button>
+                <button
+                  type="button"
+                  className={toolMode === 'eyedropper' ? 'is-active-tool' : ''}
+                  disabled={previewWithData}
+                  onClick={() =>
+                    withCanvas((canvas) => {
+                      if (!ensureEditable()) {
+                        return;
+                      }
+                      setToolMode('eyedropper');
+                      setEditorToolMode(canvas, 'eyedropper');
+                      setStatus('Conta-gotas: clique no canvas para amostrar a cor.');
+                    })
+                  }
+                >
+                  Conta-gotas
+                </button>
+              </div>
+              <label className="stack-field">
+                Espessura
+                <input
+                  type="range"
+                  min={1}
+                  max={40}
+                  value={brushWidth}
+                  disabled={previewWithData}
+                  onChange={(event) => {
+                    const width = Number(event.target.value);
+                    setBrushWidth(width);
+                    withCanvas((canvas) => configureBrush(canvas, { width }));
+                  }}
+                />
+              </label>
+              <label className="color-field">
+                Cor do pincel
+                <input
+                  type="color"
+                  value={toColorInputValue(brushColor)}
+                  disabled={previewWithData}
+                  onChange={(event) => {
+                    setBrushColor(event.target.value);
+                    withCanvas((canvas) => configureBrush(canvas, { color: event.target.value }));
+                  }}
+                />
+              </label>
+              <ColorSwatches
+                colors={paletteColors}
+                disabled={previewWithData}
+                onPick={(color) => {
+                  setBrushColor(color);
+                  setTextDefaults((current) => ({ ...current, fill: color }));
+                  withCanvas((canvas) => {
+                    configureBrush(canvas, { color });
+                    if (selected?.kind === 'text') {
+                      updateActiveText(canvas, { fill: color });
+                      persistCanvas(canvas, 'Cor do texto atualizada.');
+                      setSelected({ ...selected, fill: color });
+                    }
+                  });
+                }}
+              />
             </section>
             <section className="editor-side-section">
               <h2>Objetos e camadas</h2>
@@ -857,12 +1181,48 @@ export function TideTemplateEditor() {
                       if (!ensureEditable()) {
                         return;
                       }
-                      addText(canvas);
+                      setToolMode('select');
+                      setEditorToolMode(canvas, 'select');
+                      addText(canvas, 'Novo texto', {
+                        fontFamily: textDefaults.fontFamily,
+                        fill: textDefaults.fill,
+                        fontSize: textDefaults.fontSize,
+                      });
                       persistCanvas(canvas, 'Texto adicionado.');
                     })
                   }
                 >
                   Adicionar texto
+                </button>
+                <button
+                  type="button"
+                  disabled={previewWithData}
+                  onClick={() =>
+                    withCanvas(async (canvas) => {
+                      if (!ensureEditable()) {
+                        return;
+                      }
+                      await addLogo(canvas);
+                      persistCanvas(canvas, 'Logo adicionado. Arraste para posicionar.');
+                    })
+                  }
+                >
+                  Adicionar logo
+                </button>
+                <button
+                  type="button"
+                  disabled={previewWithData}
+                  onClick={() =>
+                    withCanvas(async (canvas) => {
+                      if (!ensureEditable()) {
+                        return;
+                      }
+                      await addWaveMark(canvas);
+                      persistCanvas(canvas, 'Ondas adicionadas. Arraste para posicionar.');
+                    })
+                  }
+                >
+                  Adicionar ondas
                 </button>
                 <button
                   type="button"
@@ -1011,10 +1371,12 @@ function DayBoxForm({
 function SelectedTextForm({
   selected,
   disabled,
+  palette,
   onChange,
 }: {
   selected: Extract<Selection, { kind: 'text' }>;
   disabled: boolean;
+  palette: string[];
   onChange: (patch: Partial<Extract<Selection, { kind: 'text' }>>) => void;
 }) {
   return (
@@ -1038,6 +1400,23 @@ function SelectedTextForm({
           onChange={(event) => onChange({ fontSize: Number(event.target.value) })}
         />
       </label>
+      <label className="stack-field">
+        Fonte
+        <select
+          value={selected.fontFamily}
+          disabled={disabled}
+          onChange={(event) => onChange({ fontFamily: event.target.value })}
+        >
+          {!EDITOR_FONT_FAMILIES.includes(selected.fontFamily as (typeof EDITOR_FONT_FAMILIES)[number]) ? (
+            <option value={selected.fontFamily}>{selected.fontFamily}</option>
+          ) : null}
+          {EDITOR_FONT_FAMILIES.map((fontFamily) => (
+            <option key={fontFamily} value={fontFamily}>
+              {fontFamily}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className="color-field">
         Cor
         <input
@@ -1047,6 +1426,33 @@ function SelectedTextForm({
           onChange={(event) => onChange({ fill: event.target.value })}
         />
       </label>
+      <ColorSwatches colors={palette} disabled={disabled} onPick={(color) => onChange({ fill: color })} />
+    </div>
+  );
+}
+
+function ColorSwatches({
+  colors,
+  disabled,
+  onPick,
+}: {
+  colors: string[];
+  disabled?: boolean;
+  onPick: (color: string) => void;
+}) {
+  return (
+    <div className="color-swatches" aria-label="Cores do template">
+      {colors.map((color) => (
+        <button
+          key={color}
+          type="button"
+          className="color-swatch"
+          style={{ background: color }}
+          title={color}
+          disabled={disabled}
+          onClick={() => onPick(color)}
+        />
+      ))}
     </div>
   );
 }
@@ -1068,7 +1474,7 @@ function resolutionOptions(width: number, height: number) {
 }
 
 function toColorInputValue(color: string): string {
-  return /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#0f241f';
+  return /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#FAF6F0';
 }
 
 function describeTemplateError(error: unknown): string {

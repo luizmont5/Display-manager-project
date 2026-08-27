@@ -51,4 +51,4 @@ Copie `.env.example` para `.env` se quiser definir `TIDE_API_BASE_URL` ou `TIDE_
 
 ## Estado do projeto
 
-A Fase 4 trata os bindings dinâmicos: `{{dia_1_mare_1_hora}}` vira o horário real no preview e no PNG, sem alterar o JSON do template. O mapa de valores vem do `TidePeriod`; a substituição é genérica.
+A Fase 6 está concluída: o preview da tela Dados usa o mesmo renderer do PNG, e a geração só avança se a validação passar (API, dados, template, datas, horários/alturas e canvas).

@@ -13,9 +13,10 @@ import {
   splitDaysForTemplate,
   tideImageFilename,
   templateUsesPinnedDates,
+  validateGeneration,
+  isPngDataUrl,
   type Template,
 } from '../../shared/types/template';
-import type { TideDay, TideEvent } from '../../shared/types/tide';
 import {
   applyDisplayScale,
   createEditorCanvas,
@@ -52,19 +53,39 @@ export function TideDashboard() {
     [result, template],
   );
   const previewValues = useMemo(
-    () => (result && chunks[0] ? buildTideBindings(result.period, result.period.days) : {}),
+    () => (result && chunks[0] ? buildTideBindings(result.period, chunks[0]) : {}),
     [chunks, result],
   );
+  const generation = useMemo(
+    () =>
+      validateGeneration({
+        location,
+        result,
+        tideError: error,
+        template,
+        templateError,
+        startDate,
+        endDate,
+      }),
+    [endDate, error, location, result, startDate, template, templateError],
+  );
   const resolutionLabel = template ? formatCanvasSize(template.width, template.height) : '';
+  const hasBlockingError = Boolean(error || exportError || templateError);
 
   const handleGenerate = async () => {
-    if (!template || !result) {
-      setExportError('Carregue os dados de maré antes de gerar as imagens.');
-      return;
-    }
-
-    if (result.period.days.length === 0) {
-      setExportError('Não há dias de maré no período selecionado.');
+    const current = validateGeneration({
+      location,
+      result,
+      tideError: error,
+      template,
+      templateError,
+      startDate,
+      endDate,
+    });
+    if (!current.ok || !template || !result) {
+      setExportError(
+        ['Não foi possível gerar as imagens.', '', ...current.errors].filter(Boolean).join('\n'),
+      );
       return;
     }
 
@@ -94,10 +115,27 @@ export function TideDashboard() {
         }
 
         setExportStatus(`Gerando imagem ${index + 1} de ${chunks.length}...`);
+        const dataUrl = await renderTemplatePng(template, buildTideBindings(result.period, chunk));
+        if (!isPngDataUrl(dataUrl)) {
+          setExportError(
+            `Não foi possível gerar as imagens.\n\nO canvas da tela ${index + 1} é inválido.`,
+          );
+          setExportStatus(null);
+          return;
+        }
+
         files.push({
           filename: tideImageFilename(firstDay.date),
-          dataUrl: await renderTemplatePng(template, buildTideBindings(result.period, chunk)),
+          dataUrl,
         });
+      }
+
+      if (files.length === 0) {
+        setExportError(
+          'Não foi possível gerar as imagens.\n\nNenhuma tela válida foi montada com os dados atuais.',
+        );
+        setExportStatus(null);
+        return;
       }
 
       const saved = await window.desktopApi.export.savePngs(folder.data.directory, files);
@@ -144,133 +182,165 @@ export function TideDashboard() {
         <p className="eyebrow">Nínive Boutique Hotel</p>
         <h1>Nínive Display Manager</h1>
         <p className="subtitle">
-          Escolha o template, confira o preview na resolução do canvas e gere os PNGs no mesmo tamanho.
+          Atualize a tábua de marés, confira o preview na resolução do canvas e gere os PNGs para a
+          TV da recepção.
         </p>
       </header>
 
-      <section className="panel" aria-labelledby="period-title">
-        <div className="panel-heading">
+      <div className="workspace">
+        <aside className="control-rail" aria-labelledby="period-title">
           <div>
             <p className="eyebrow">Tábua de Marés</p>
-            <h2 id="period-title">Porto de Cabedelo - PB</h2>
-          </div>
-          <p className="location-meta">
-            {location
-              ? `${location.harborName} · ${location.harborId}`
-              : 'Localizando porto na API...'}
-          </p>
-        </div>
-
-        <div className="period-form">
-          <label>
-            Template
-            <select
-              value={selectedId}
-              onChange={(event) => void selectTemplate(event.target.value)}
-              disabled={summaries.length === 0}
-            >
-              {summaries.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} · {formatCanvasSize(item.width, item.height)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Resolução
-            <select
-              value={template ? sizeKey(template.width, template.height) : ''}
-              onChange={(event) => void handleResolutionChange(event.target.value)}
-              disabled={!template}
-            >
-              {resolutionOptions(template).map((item) => (
-                <option key={item.id} value={sizeKey(item.width, item.height)}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Data inicial
-            <input
-              type="date"
-              value={startDate}
-              onChange={(event) => setStartDate(event.target.value)}
-            />
-          </label>
-          <label>
-            Data final
-            <input
-              type="date"
-              value={endDate}
-              onChange={(event) => setEndDate(event.target.value)}
-            />
-          </label>
-          <button type="button" onClick={() => void refresh()} disabled={loading}>
-            {loading ? 'Atualizando...' : 'Atualizar dados'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleGenerate()}
-            disabled={loading || exporting || !result || !template}
-          >
-            {exporting ? 'Gerando...' : 'Gerar imagens'}
-          </button>
-        </div>
-
-        <div className="status-card" aria-live="polite">
-          <span className={`status-dot ${error || exportError || templateError ? 'status-dot--error' : ''}`} />
-          <div>
-            <strong>
-              {exportError
-                ? 'Não foi possível gerar as imagens'
-                : templateError
-                  ? 'Não foi possível usar o template'
-                : statusTitle(loading, error, result?.source)}
-            </strong>
-            <p>
-              {exportError ??
-                templateError ??
-                exportStatus ??
-                statusDetail(
-                  loading,
-                  error,
-                  result?.fetchedAt,
-                  result?.warning,
-                  chunks.length,
-                  template ? daysPerExportCanvas(template) : 4,
-                  Boolean(template && templateUsesPinnedDates(template)),
-                )}
+            <h2 id="period-title">Porto de Cabedelo</h2>
+            <p className="location-meta">
+              {location
+                ? `${location.harborName} · ${location.harborId}`
+                : loading
+                  ? 'Localizando porto na API...'
+                  : 'Porto ainda não identificado.'}
             </p>
           </div>
-        </div>
-      </section>
 
-      {error ? (
-        <section className="error-panel" role="alert">
-          <h2>Não foi possível carregar os dados</h2>
-          <pre>{error}</pre>
-        </section>
-      ) : (
-        <>
-          <section className="preview-section" aria-label="Preview do template">
-            <div className="panel-heading">
-              <h2>Preview da imagem final</h2>
-              <p className="location-meta">
-                {template
-                  ? `${template.name} · canvas e PNG ${resolutionLabel}`
-                  : 'Carregando template...'}
+          <form
+            className="period-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void refresh();
+            }}
+          >
+            <label>
+              Template
+              <select
+                value={selectedId}
+                onChange={(event) => void selectTemplate(event.target.value)}
+                disabled={summaries.length === 0}
+              >
+                {summaries.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {formatCanvasSize(item.width, item.height)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Resolução
+              <select
+                value={template ? sizeKey(template.width, template.height) : ''}
+                onChange={(event) => void handleResolutionChange(event.target.value)}
+                disabled={!template}
+              >
+                {resolutionOptions(template).map((item) => (
+                  <option key={item.id} value={sizeKey(item.width, item.height)}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Data inicial
+              <input
+                type="date"
+                value={startDate}
+                onChange={(event) => setStartDate(event.target.value)}
+              />
+            </label>
+            <label>
+              Data final
+              <input
+                type="date"
+                value={endDate}
+                onChange={(event) => setEndDate(event.target.value)}
+              />
+            </label>
+            <div className="button-row">
+              <button type="submit" disabled={loading || exporting}>
+                {loading ? 'Atualizando...' : 'Atualizar dados'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleGenerate()}
+                disabled={loading || exporting || !generation.ok}
+              >
+                {exporting ? 'Gerando...' : 'Gerar imagens'}
+              </button>
+            </div>
+          </form>
+
+          <div className="status-card" aria-live="polite">
+            <span
+              className={`status-dot ${hasBlockingError || !generation.ok ? 'status-dot--error' : result?.warning ? 'status-dot--warn' : ''}`}
+            />
+            <div>
+              <strong>
+                {exportError
+                  ? 'Não foi possível gerar as imagens'
+                  : templateError
+                    ? 'Não foi possível usar o template'
+                    : statusTitle(loading, error, result?.source)}
+              </strong>
+              <p>
+                {exportError ??
+                  templateError ??
+                  exportStatus ??
+                  statusDetail(
+                    loading,
+                    error,
+                    result?.fetchedAt,
+                    result?.warning,
+                    chunks.length,
+                    template ? daysPerExportCanvas(template) : 4,
+                    Boolean(template && templateUsesPinnedDates(template)),
+                  )}
               </p>
             </div>
-            <TideCanvasPreview template={template} values={previewValues} />
-          </section>
-          <section className="days-grid" aria-live="polite">
-            {(result?.period.days ?? []).map((day) => (
-              <TideDayCard key={day.date} day={day} />
+          </div>
+
+          <ul className="validation-list" aria-label="Validação antes de gerar">
+            {generation.checks.map((check) => (
+              <li key={check.id} className={check.ok ? 'is-ok' : 'is-fail'}>
+                <strong>
+                  {check.ok ? '✓' : '✗'} {check.label}
+                </strong>
+                {check.detail ? <span>{check.detail}</span> : null}
+              </li>
             ))}
-          </section>
-        </>
-      )}
+          </ul>
+        </aside>
+
+        <section className="preview-stage" aria-label="Preview do template">
+          <div className="preview-stage-header">
+            <div>
+              <p className="eyebrow">Preview</p>
+              <h2>Imagem final</h2>
+            </div>
+            <p className="location-meta">
+              {template
+                ? `${template.name} · canvas e PNG ${resolutionLabel}`
+                : 'Carregando template...'}
+            </p>
+          </div>
+
+          {error ? (
+            <section className="error-panel" role="alert">
+              <h2>Não foi possível carregar os dados</h2>
+              <pre>{error}</pre>
+            </section>
+          ) : null}
+
+          {exportError ? (
+            <section className="error-panel" role="alert">
+              <h2>Falha na geração</h2>
+              <pre>{exportError}</pre>
+            </section>
+          ) : null}
+
+          {loading && !template ? (
+            <p className="empty-state">Carregando template e dados de maré...</p>
+          ) : (
+            <TideCanvasPreview template={template} values={previewValues} />
+          )}
+        </section>
+      </div>
     </main>
   );
 }
@@ -336,33 +406,13 @@ function TideCanvasPreview({
   }, [template, values]);
 
   if (!template) {
-    return <p className="field-hint">Carregando template salvo...</p>;
+    return <p className="empty-state">Carregando template salvo...</p>;
   }
 
   return (
     <div className="canvas-viewport preview-viewport" ref={viewportRef}>
       <canvas ref={canvasElementRef} />
     </div>
-  );
-}
-
-function TideDayCard({ day }: { day: TideDay }) {
-  return (
-    <article className="day-card">
-      <header>
-        <h3>{formatDisplayDate(day.date)}</h3>
-        <p>{day.weekday}</p>
-      </header>
-      <ul>
-        {day.events.map((event) => (
-          <li key={`${day.date}-${event.time}-${event.height}`}>
-            <span>{event.time}</span>
-            <span>{formatHeight(event.height)} m</span>
-            <span>{eventLabel(event)}</span>
-          </li>
-        ))}
-      </ul>
-    </article>
   );
 }
 
@@ -442,25 +492,4 @@ function statusDetail(
   }
 
   return 'Aguardando a primeira consulta.';
-}
-
-function formatDisplayDate(isoDate: string): string {
-  const [year, month, day] = isoDate.split('-');
-  return `${day}/${month}/${year}`;
-}
-
-function formatHeight(height: number): string {
-  return height.toFixed(2).replace('.', ',');
-}
-
-function eventLabel(event: TideEvent): string {
-  if (event.type === 'high') {
-    return 'Alta';
-  }
-
-  if (event.type === 'low') {
-    return 'Baixa';
-  }
-
-  return 'Maré';
 }

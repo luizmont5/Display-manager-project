@@ -20,7 +20,7 @@ describe('App', () => {
             year: 2026,
           },
         }),
-        getPeriod: vi.fn().mockResolvedValue({
+        getPeriod: vi.fn().mockImplementation(async (query: { startDate: string; endDate: string }) => ({
           ok: true,
           data: {
             source: 'api',
@@ -28,18 +28,18 @@ describe('App', () => {
             period: {
               location: 'PORTO DE CABEDELO (ESTADO DA PARAÍBA)',
               harborId: 'pb01',
-              startDate: '2026-08-15',
-              endDate: '2026-08-18',
+              startDate: query.startDate,
+              endDate: query.endDate,
               days: [
                 {
-                  date: '2026-08-15',
+                  date: query.startDate,
                   weekday: 'sábado',
                   events: [{ time: '06:02', height: 2.65, type: 'high' }],
                 },
               ],
             },
           },
-        }),
+        })),
         refreshPeriod: vi.fn(),
       },
       templates: {
@@ -71,9 +71,9 @@ describe('App', () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { name: 'Nínive Display Manager' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Editor' })).toBeInTheDocument();
-    expect(await screen.findByText(/PORTO DE CABEDELO/)).toBeInTheDocument();
-    expect(await screen.findByText('06:02')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Editor' })).toBeInTheDocument();
+    expect(await screen.findAllByText(/PORTO DE CABEDELO/)).not.toHaveLength(0);
+    expect(await screen.findByText(/Atualizado em/)).toBeInTheDocument();
     expect(window.desktopApi.tides.getPeriod).toHaveBeenCalledOnce();
   });
 });

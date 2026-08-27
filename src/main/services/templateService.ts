@@ -6,13 +6,17 @@ import {
   collectBindingKeys,
   createTideTableTemplate,
   DEFAULT_TEMPLATE_ID,
+  isOutdatedDefaultTemplate,
   parseTemplate,
   TEMPLATE_CANVAS_HEIGHT,
   TEMPLATE_CANVAS_WIDTH,
   TemplateError,
   templateIdFromName,
   unresolvedBindingKeys,
+  validateGeneration,
   type BindingValues,
+  type GenerationValidation,
+  type GenerationValidationInput,
   type Template,
   type TemplateSummary,
 } from '../../shared/types/template';
@@ -64,7 +68,14 @@ export class TemplateService {
 
   async ensureDefault(): Promise<Template> {
     try {
-      return await this.readTemplate(DEFAULT_TEMPLATE_ID);
+      const existing = await this.readTemplate(DEFAULT_TEMPLATE_ID);
+      if (isOutdatedDefaultTemplate(existing)) {
+        const template = createTideTableTemplate();
+        await this.save(DEFAULT_TEMPLATE_ID, template);
+        return template;
+      }
+
+      return existing;
     } catch (error) {
       if (isTemplateParseError(error) && error.code === 'NOT_FOUND') {
         const template = createTideTableTemplate();
@@ -93,6 +104,10 @@ export class TemplateService {
 
   missingBindings(template: Template, values: BindingValues): string[] {
     return unresolvedBindingKeys(template, values);
+  }
+
+  validateGeneration(input: GenerationValidationInput): GenerationValidation {
+    return validateGeneration(input);
   }
 
   bindingKeys(template: Template): string[] {

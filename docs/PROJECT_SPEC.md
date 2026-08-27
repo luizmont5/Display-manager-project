@@ -459,7 +459,7 @@ A imagem fornecida pelo usuário representa o design atualmente utilizado pelo h
 Ela deverá ser armazenada no projeto como:
 
 ```text
-assets/reference/tide-table-reference.png
+assets/reference/tide-table-reference.jpg
 ```
 
 Resolução:
@@ -888,23 +888,34 @@ Esses recursos podem ser considerados futuramente.
 - [x] Remover objetos
 - [x] Salvar template
 
-## Fase 5 — Renderização
+## Fase 5 — Template da tábua (project.mdc) / Renderização
 
+- [x] Layout 1536 × 864
+- [x] Logo, título, período e localização
+- [x] Quatro colunas/dias com horários e alturas
+- [x] Elementos decorativos
+- [x] Dados preenchidos pelo TideService
 - [x] Aplicar dados da API
 - [x] Atualizar bindings
-- [x] Preview
-- [ ] Validar dados
+- [x] Preview (mesmo recorte da primeira imagem gerada)
 - [x] Exportar PNG
 
-## Fase 6 — USB
+## Fase 6 — Preview e validação (project.mdc)
+
+- [x] Preview da imagem final (mesmo renderer do PNG)
+- [x] Validar antes de gerar: API, dados, template, datas, dados completos, canvas
+- [x] Impedir a geração quando houver erro
+- [x] Informar o motivo na interface
+
+## Fase 7 — USB / pasta
 
 - [x] Selecionar pasta
 - [ ] Identificar drives
-- [ ] Exportar
+- [ ] Exportar para USB
 - [ ] Mostrar progresso
 - [ ] Validar arquivos
 
-## Fase 7 — Empacotamento
+## Fase 8 — Empacotamento
 
 - [ ] Configurar Electron Forge
 - [ ] Criar build Windows

@@ -15,7 +15,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 1020,
     minHeight: 700,
     show: false,
-    backgroundColor: '#f4f0e8',
+    backgroundColor: '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

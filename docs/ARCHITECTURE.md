@@ -456,7 +456,7 @@ O binding será resolvido durante a renderização.
 
 Fabric.js será responsável pelo editor visual.
 
-O canvas lógico segue a resolução do template ativo, sempre em 16:9. O padrão inicial é:
+O template padrão da recepção (`tv`) usa canvas 1536 × 864, fundo `#FAF6F0`, círculos concêntricos nos cantos superiores, logo Nínive, título **TÁBUA DE MARÉS**, período (`{{periodo_extenso}}`), quatro cards de maré (hora e altura), ondas, localização (`{{local}}`) e nota de fuso no rodapé. Semana (7 dias), dia único e mês continuam disponíveis no editor.
 
 ```text
 1536 × 864
@@ -691,6 +691,8 @@ Validar arquivo
    ↓
 Output
 ```
+
+A validação ocorre em `validateGeneration` (domínio compartilhado). O checklist da tela Dados cobre API disponível, dados carregados, template, datas, dados completos e canvas 16:9. Se algum item falhar, a geração não abre o seletor de pasta e não grava PNG.
 
 ---
 

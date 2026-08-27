@@ -5,15 +5,19 @@ import {
   buildTideBindings,
   chunkTideDays,
   collectBindingKeys,
+  collectTemplateColors,
   createLayoutTemplate,
   createTideTableTemplate,
   daysPerExportCanvas,
   getDisplayScale,
+  isPngDataUrl,
+  listBindingFieldPresets,
   monthIsoDates,
   parseTemplate,
   splitDaysForTemplate,
   tideImageFilename,
   toTemplateObject,
+  validateGeneration,
   withResolvedBindings,
 } from '../../shared/types/template';
 import { findAlignmentSnaps } from './editorService';
@@ -167,7 +171,9 @@ describe('bindings', () => {
     expect(values.dia_1_data).toBe('15/08/2026');
     expect(values.dia_1_semana).toBe('Sábado');
     expect(values.dia_1_mare_1_hora).toBe('06:02');
-    expect(values.dia_1_mare_1_altura).toBe('2,65 m');
+    expect(values.dia_1_mare_1_altura).toBe('2,7');
+    expect(values.dia_1_cabecalho).toBe('15 DE AGOSTO | SÁBADO');
+    expect(values.periodo_extenso).toBe('MARÉS DE 15 A 16 DE AGOSTO');
     expect(values.dia_2_mare_1_hora).toBe('07:11');
     expect(values.date_20260815_data).toBe('15/08/2026');
     expect(values.date_20260816_mare_1_hora).toBe('07:11');
@@ -183,8 +189,100 @@ describe('bindings', () => {
   it('coleta as chaves do template padrão', () => {
     const keys = collectBindingKeys(createTideTableTemplate());
     expect(keys).toEqual(
-      expect.arrayContaining(['periodo', 'local', 'dia_1_data', 'dia_7_mare_4_hora']),
+      expect.arrayContaining([
+        'periodo_extenso',
+        'local',
+        'dia_1_data',
+        'dia_1_cabecalho',
+        'dia_4_mare_4_hora',
+      ]),
     );
+    expect(keys).not.toContain('dia_7_mare_4_hora');
+  });
+
+  it('preenche logo, período, quatro dias e localização com o TidePeriod', () => {
+    const template = createTideTableTemplate();
+    const values = buildTideBindings(period);
+    const resolved = withResolvedBindings(template, values);
+    const periodText = resolved.objects.find((object) => object.id === 'period');
+    const porto = resolved.objects.find((object) => object.id === 'porto-1');
+
+    expect(template.width).toBe(1536);
+    expect(template.height).toBe(864);
+    expect(template.objects.some((object) => object.id === 'logo')).toBe(true);
+    expect(template.objects.some((object) => object.id === 'title')).toBe(true);
+    expect(template.objects.filter((object) => object.type === 'day-box')).toHaveLength(4);
+    expect(periodText?.type === 'text' ? periodText.text : '').toBe('MARÉS DE 15 A 16 DE AGOSTO');
+    expect(porto?.type === 'text' ? porto.text : '').toBe('PORTO DE CABEDELO - PB');
+    expect(values.dia_1_mare_1_hora).toBe('06:02');
+    expect(values.dia_1_mare_1_altura).toBe('2,7');
+  });
+
+  it('libera a geração quando API, dados, template, datas e canvas estão ok', () => {
+    const template = createTideTableTemplate();
+    const validation = validateGeneration({
+      location: {
+        harborId: 'pb01',
+        harborName: 'PORTO DE CABEDELO (ESTADO DA PARAÍBA)',
+        state: 'PB',
+      },
+      result: {
+        period,
+        source: 'api',
+        fetchedAt: '2026-08-15T12:00:00.000Z',
+      },
+      template,
+      startDate: period.startDate,
+      endDate: period.endDate,
+    });
+
+    expect(validation.ok).toBe(true);
+    expect(validation.checks.map((check) => check.id)).toEqual([
+      'api',
+      'data',
+      'template',
+      'dates',
+      'complete',
+      'canvas',
+    ]);
+    expect(validation.checks.every((check) => check.ok)).toBe(true);
+  });
+
+  it('impede a geração quando um dia da box não tem horários válidos', () => {
+    const template = createTideTableTemplate();
+    const validation = validateGeneration({
+      location: {
+        harborId: 'pb01',
+        harborName: 'PORTO DE CABEDELO (ESTADO DA PARAÍBA)',
+        state: 'PB',
+      },
+      result: {
+        period: {
+          ...period,
+          days: [
+            period.days[0],
+            { date: '2026-08-16', weekday: 'domingo', events: [] },
+            { date: '2026-08-17', weekday: 'segunda-feira', events: [{ time: '07:00', height: 2.1, type: 'high' }] },
+            { date: '2026-08-18', weekday: 'terça-feira', events: [{ time: '08:00', height: 2.0, type: 'high' }] },
+          ],
+        },
+        source: 'api',
+        fetchedAt: '2026-08-15T12:00:00.000Z',
+      },
+      template,
+      startDate: period.startDate,
+      endDate: period.endDate,
+    });
+
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.join('\n')).toContain('16/08/2026');
+    expect(validation.errors.join('\n')).toContain('Esperados 4 eventos');
+    expect(validation.errors.join('\n')).toContain('Recebidos 0 eventos');
+  });
+
+  it('reconhece um PNG data URL válido', () => {
+    expect(isPngDataUrl('data:image/png;base64,aaaa')).toBe(false);
+    expect(isPngDataUrl(`data:image/png;base64,${'a'.repeat(200)}`)).toBe(true);
   });
 
   it('resolve textos sem alterar o template original', () => {
@@ -260,8 +358,9 @@ describe('export helpers', () => {
     expect(addIsoDays('2026-08-31', 1)).toBe('2026-09-01');
   });
 
-  it('monta o layout de um dia, da semana e do mês nas medidas do canvas', () => {
+  it('monta o layout de um dia, quatro dias, da semana e do mês nas medidas do canvas', () => {
     const day = createLayoutTemplate('day', ['2026-08-15']);
+    const tv = createLayoutTemplate('tv');
     const week = createLayoutTemplate('week');
     const month = createLayoutTemplate('month', monthIsoDates('2026-08-15'));
 
@@ -269,6 +368,18 @@ describe('export helpers', () => {
     expect(day.objects.some((object) => object.type === 'day-box' && object.variant === 'featured')).toBe(
       true,
     );
+    expect(tv.width).toBe(1536);
+    expect(tv.height).toBe(864);
+    expect(tv.objects.filter((object) => object.type === 'day-box')).toHaveLength(4);
+    expect(tv.objects.some((object) => object.id === 'logo')).toBe(true);
+    expect(tv.objects.some((object) => object.id === 'title')).toBe(true);
+    expect(tv.objects.some((object) => object.id === 'hotel-sub')).toBe(true);
+    expect(tv.objects.some((object) => object.id === 'corner-tl')).toBe(true);
+    expect(tv.objects.some((object) => object.id === 'footer-note')).toBe(true);
+    expect(
+      tv.objects.some((object) => object.type === 'text' && 'binding' in object && object.binding === 'periodo_extenso'),
+    ).toBe(true);
+    expect(tv.background).toBe('#FAF6F0');
     expect(week.objects.filter((object) => object.type === 'day-box')).toHaveLength(7);
     expect(month.objects.filter((object) => object.type === 'day-box')).toHaveLength(31);
     expect(
@@ -342,16 +453,69 @@ describe('findAlignmentSnaps', () => {
     expect(snap.dy).toBe(-6);
     expect(snap.guides).toContainEqual({ axis: 'y', position: 40 });
   });
+  it('lista campos individuais de binding para o editor', () => {
+    const fields = listBindingFieldPresets(4, 1);
+    expect(fields.map((field) => field.key)).toEqual(
+      expect.arrayContaining([
+        'periodo',
+        'local',
+        'dia_1_data',
+        'dia_1_mare_1_hora',
+        'dia_4_mare_1_altura',
+      ]),
+    );
+  });
+
+  it('coleta as cores usadas no template', () => {
+    const colors = collectTemplateColors(createTideTableTemplate());
+    expect(colors).toEqual(expect.arrayContaining(['#FAF6F0', '#D0672D', '#5FA2A9', '#1B2321']));
+  });
+
+  it('serializa e recarrega um traço de pincel', () => {
+    const template = parseTemplate({
+      version: 1,
+      name: 'Traço',
+      width: 1536,
+      height: 864,
+      background: '#FAF6F0',
+      objects: [
+        {
+          id: 'stroke-1',
+          type: 'path',
+          left: 100,
+          top: 120,
+          scaleX: 1,
+          scaleY: 1,
+          angle: 0,
+          path: 'M 0 0 L 40 20',
+          fill: 'transparent',
+          stroke: '#1B2321',
+          strokeWidth: 4,
+        },
+      ],
+    });
+
+    expect(template.objects[0]).toMatchObject({
+      type: 'path',
+      stroke: '#1B2321',
+      strokeWidth: 4,
+    });
+  });
 });
 
 describe('parseTemplate', () => {
   it('aceita o layout padrão da tábua', () => {
     const template = parseTemplate(createTideTableTemplate());
     expect(template.width).toBe(1536);
-    expect(template.objects.filter((object) => object.type === 'day-box')).toHaveLength(7);
+    expect(template.background).toBe('#FAF6F0');
+    expect(template.objects.filter((object) => object.type === 'day-box')).toHaveLength(4);
+    expect(template.objects.filter((object) => object.id.startsWith('wave-'))).toHaveLength(4);
+    expect(template.objects.filter((object) => object.id.startsWith('porto-'))).toHaveLength(4);
+    expect(template.objects.some((object) => object.id === 'corner-bl')).toBe(false);
+    expect(template.objects.some((object) => object.type === 'day-box' && object.height <= 320)).toBe(true);
     expect(
       template.objects.some(
-        (object) => object.type === 'text' && 'binding' in object && object.binding === 'periodo',
+        (object) => object.type === 'text' && 'binding' in object && object.binding === 'periodo_extenso',
       ),
     ).toBe(true);
   });

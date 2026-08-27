@@ -1,4 +1,4 @@
-import { computeSunAndMoon, type TideDay, type TidePeriod } from './tide';
+import { computeSunAndMoon, type TideDay, type TideLoadResult, type TideLocation, type TidePeriod } from './tide';
 
 export const TEMPLATE_CANVAS_WIDTH = 1536;
 export const TEMPLATE_CANVAS_HEIGHT = 864;
@@ -8,11 +8,23 @@ export const MIN_CANVAS_WIDTH = 640;
 export const MAX_CANVAS_WIDTH = 3840;
 export const DAYS_PER_CANVAS = 4;
 export const MAX_DAY_BOXES = 31;
-export const DAY_BOX_WIDTH = 342;
-export const DAY_BOX_HEIGHT = 612;
+export const DAY_BOX_WIDTH = Math.round((280 * TEMPLATE_CANVAS_WIDTH) / 1400);
+export const DAY_BOX_HEIGHT = Math.round((237 * TEMPLATE_CANVAS_HEIGHT) / 800);
+export const FONT_DISPLAY = 'Cormorant Garamond';
+export const FONT_UI = 'Outfit';
+export const EDITOR_FONT_FAMILIES = [
+  FONT_DISPLAY,
+  FONT_UI,
+  'Georgia',
+  'Segoe UI',
+  'Arial',
+  'Times New Roman',
+  'Verdana',
+  'Trebuchet MS',
+] as const;
 const BINDING_SOURCE = '\\{\\{\\s*([a-z0-9_]+)\\s*\\}\\}';
 
-export type TemplateObjectType = 'text' | 'image' | 'rect' | 'day-box';
+export type TemplateObjectType = 'text' | 'image' | 'rect' | 'day-box' | 'path';
 
 interface TemplateObjectBase {
   id: string;
@@ -24,6 +36,93 @@ interface TemplateObjectBase {
   angle: number;
 }
 
+export const BRAND_CREAM = '#FAF6F0';
+export const BRAND_WHITE = '#FFFFFF';
+export const BRAND_ORANGE = '#D0672D';
+export const BRAND_TEAL = '#5FA2A9';
+export const BRAND_INK = '#1B2321';
+export const BRAND_MUTED = '#6A7572';
+
+export const TEMPLATE_COLOR_PALETTE = [
+  BRAND_CREAM,
+  BRAND_WHITE,
+  BRAND_ORANGE,
+  BRAND_TEAL,
+  BRAND_INK,
+  BRAND_MUTED,
+] as const;
+
+export interface BindingFieldPreset {
+  key: string;
+  label: string;
+  group: 'periodo' | 'dia' | 'mare';
+}
+
+export function listBindingFieldPresets(dayCount = DAYS_PER_CANVAS, eventCount = 4): BindingFieldPreset[] {
+  const fields: BindingFieldPreset[] = [
+    { key: 'periodo', label: 'Período', group: 'periodo' },
+    { key: 'periodo_extenso', label: 'Período (extenso)', group: 'periodo' },
+    { key: 'local', label: 'Local', group: 'periodo' },
+  ];
+
+  for (let day = 1; day <= dayCount; day += 1) {
+    fields.push(
+      { key: `dia_${day}_data`, label: `Dia ${day} · data`, group: 'dia' },
+      { key: `dia_${day}_semana`, label: `Dia ${day} · semana`, group: 'dia' },
+      { key: `dia_${day}_cabecalho`, label: `Dia ${day} · cabeçalho`, group: 'dia' },
+    );
+    for (let event = 1; event <= eventCount; event += 1) {
+      fields.push(
+        {
+          key: `dia_${day}_mare_${event}_hora`,
+          label: `Dia ${day} · maré ${event} · hora`,
+          group: 'mare',
+        },
+        {
+          key: `dia_${day}_mare_${event}_altura`,
+          label: `Dia ${day} · maré ${event} · altura`,
+          group: 'mare',
+        },
+      );
+    }
+  }
+
+  return fields;
+}
+
+export function collectTemplateColors(template: Template): string[] {
+  const colors = new Set<string>(TEMPLATE_COLOR_PALETTE.map((color) => color.toUpperCase()));
+  colors.add(normalizeHexColor(template.background));
+
+  for (const object of template.objects) {
+    if (object.type === 'text' || object.type === 'rect' || object.type === 'day-box') {
+      colors.add(normalizeHexColor(object.fill));
+    }
+    if (object.type === 'path') {
+      if (object.fill) {
+        colors.add(normalizeHexColor(object.fill));
+      }
+      if (object.stroke) {
+        colors.add(normalizeHexColor(object.stroke));
+      }
+    }
+  }
+
+  return [...colors].filter((color) => /^#[0-9A-F]{6}$/.test(color));
+}
+
+export function normalizeHexColor(value: string): string {
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return trimmed.toUpperCase();
+}
+
 export interface TemplateTextObject extends TemplateObjectBase {
   type: 'text';
   text: string;
@@ -31,6 +130,9 @@ export interface TemplateTextObject extends TemplateObjectBase {
   fontFamily: string;
   fill: string;
   binding?: string;
+  originX?: 'left' | 'center' | 'right';
+  fontWeight?: string | number;
+  charSpacing?: number;
 }
 
 export interface TemplateImageObject extends TemplateObjectBase {
@@ -48,8 +150,47 @@ export interface TemplateRectObject extends TemplateObjectBase {
   rx?: number;
 }
 
+export interface TemplatePathObject extends TemplateObjectBase {
+  type: 'path';
+  path: string;
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+}
+
 export type DayBoxVariant = 'standard' | 'featured' | 'compact';
-export type TemplateLayoutId = 'day' | 'week' | 'month';
+export type TemplateLayoutId = 'day' | 'tv' | 'week' | 'month';
+
+export const NINIVE_LOGO_SRC =
+  'data:image/svg+xml;charset=utf-8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32" viewBox="0 0 48 32">
+      <g fill="none" stroke="#D0672D" stroke-width="2.2" stroke-linecap="round">
+        <path d="M24 30 L24 6"/>
+        <path d="M24 30 L16 9"/>
+        <path d="M24 30 L32 9"/>
+        <path d="M24 30 L9 15"/>
+        <path d="M24 30 L39 15"/>
+        <path d="M24 30 L4 23"/>
+        <path d="M24 30 L44 23"/>
+      </g>
+      <circle cx="24" cy="6" r="2.4" fill="#D0672D"/>
+      <circle cx="16" cy="10" r="1.8" fill="#D0672D"/>
+      <circle cx="32" cy="10" r="1.8" fill="#D0672D"/>
+    </svg>`,
+  );
+
+export const NINIVE_WAVE_SRC =
+  'data:image/svg+xml;charset=utf-8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="16" viewBox="0 0 40 16">
+      <g fill="none" stroke="#5FA2A9" stroke-width="2" stroke-linecap="round">
+        <path d="M2 4 C8 1 12 7 18 4 C24 1 28 7 34 4 C36 3 38 4 38 4"/>
+        <path d="M2 8 C8 5 12 11 18 8 C24 5 28 11 34 8 C36 7 38 8 38 8"/>
+        <path d="M2 12 C8 9 12 15 18 12 C24 9 28 15 34 12 C36 11 38 12 38 12"/>
+      </g>
+    </svg>`,
+  );
 
 export interface TemplateDayBoxObject extends TemplateObjectBase {
   type: 'day-box';
@@ -67,7 +208,8 @@ export type TemplateObject =
   | TemplateTextObject
   | TemplateImageObject
   | TemplateRectObject
-  | TemplateDayBoxObject;
+  | TemplateDayBoxObject
+  | TemplatePathObject;
 
 export interface Template {
   version: 1;
@@ -168,6 +310,9 @@ export interface SerializableCanvasObject {
   rx?: number;
   src?: string;
   binding?: string;
+  originX?: 'left' | 'center' | 'right';
+  fontWeight?: string | number;
+  charSpacing?: number;
   boxKind?: string;
   dayIndex?: number;
   eventCount?: number;
@@ -176,6 +321,9 @@ export interface SerializableCanvasObject {
   date?: string;
   boxVariant?: string;
   variant?: string;
+  path?: string;
+  stroke?: string;
+  strokeWidth?: number;
   getSrc?: (filtered?: boolean) => string;
 }
 
@@ -265,6 +413,15 @@ function scaleTemplateObject(
     };
   }
 
+  if (object.type === 'path') {
+    return {
+      ...object,
+      left: object.left * scaleX,
+      top: object.top * scaleY,
+      strokeWidth: Math.max(0.5, object.strokeWidth * fontScale),
+    };
+  }
+
   return {
     ...object,
     left: object.left * scaleX,
@@ -337,6 +494,272 @@ export function unresolvedBindingKeys(template: Template, values: BindingValues)
   });
 }
 
+export type GenerationCheckId = 'api' | 'data' | 'template' | 'dates' | 'complete' | 'canvas';
+
+export interface GenerationCheck {
+  id: GenerationCheckId;
+  label: string;
+  ok: boolean;
+  detail?: string;
+}
+
+export interface GenerationValidation {
+  ok: boolean;
+  checks: GenerationCheck[];
+  errors: string[];
+}
+
+export interface GenerationValidationInput {
+  location: TideLocation | null;
+  result: TideLoadResult | null;
+  tideError?: string | null;
+  template: Template | null;
+  templateError?: string | null;
+  startDate: string;
+  endDate: string;
+}
+
+const TIDE_TIME_PATTERN = /^([01]?\d|2[0-3]):[0-5]\d$/;
+
+export function validateGeneration(input: GenerationValidationInput): GenerationValidation {
+  const api = validateApiCheck(input);
+  const data = validateDataCheck(input);
+  const template = validateTemplateCheck(input);
+  const dates = validateDatesCheck(input);
+  const complete = validateCompleteDataCheck(input);
+  const canvas = validateCanvasCheck(input);
+  const checks = [api, data, template, dates, complete, canvas];
+  const errors = checks.flatMap((check) => (check.ok || !check.detail ? [] : [check.detail]));
+
+  return {
+    ok: checks.every((check) => check.ok),
+    checks,
+    errors,
+  };
+}
+
+export function isPngDataUrl(value: string): boolean {
+  return value.startsWith('data:image/png') && value.length > 128;
+}
+
+function validateApiCheck(input: GenerationValidationInput): GenerationCheck {
+  if (input.location) {
+    return {
+      id: 'api',
+      label: 'API disponível',
+      ok: true,
+      detail: `${input.location.harborName} · ${input.location.harborId}`,
+    };
+  }
+
+  return {
+    id: 'api',
+    label: 'API disponível',
+    ok: false,
+    detail: input.tideError ?? 'Não foi possível localizar o Porto de Cabedelo na API.',
+  };
+}
+
+function validateDataCheck(input: GenerationValidationInput): GenerationCheck {
+  const days = input.result?.period.days.length ?? 0;
+  if (input.result && days > 0) {
+    return {
+      id: 'data',
+      label: 'Dados carregados',
+      ok: true,
+      detail: `${days} dia(s) · ${input.result.source === 'cache' ? 'cache' : 'API'}`,
+    };
+  }
+
+  return {
+    id: 'data',
+    label: 'Dados carregados',
+    ok: false,
+    detail: input.tideError ?? 'Atualize os dados de maré antes de gerar as imagens.',
+  };
+}
+
+function validateTemplateCheck(input: GenerationValidationInput): GenerationCheck {
+  if (input.templateError) {
+    return {
+      id: 'template',
+      label: 'Template carregado',
+      ok: false,
+      detail: input.templateError,
+    };
+  }
+
+  if (input.template && input.template.objects.length > 0) {
+    return {
+      id: 'template',
+      label: 'Template carregado',
+      ok: true,
+      detail: input.template.name,
+    };
+  }
+
+  return {
+    id: 'template',
+    label: 'Template carregado',
+    ok: false,
+    detail: 'Nenhum template válido está carregado.',
+  };
+}
+
+function validateDatesCheck(input: GenerationValidationInput): GenerationCheck {
+  if (!isIsoDate(input.startDate) || !isIsoDate(input.endDate)) {
+    return {
+      id: 'dates',
+      label: 'Datas válidas',
+      ok: false,
+      detail: 'Informe a data inicial e a data final no formato correto.',
+    };
+  }
+
+  if (input.startDate > input.endDate) {
+    return {
+      id: 'dates',
+      label: 'Datas válidas',
+      ok: false,
+      detail: 'A data inicial não pode ser posterior à data final.',
+    };
+  }
+
+  const period = input.result?.period;
+  if (!period) {
+    return {
+      id: 'dates',
+      label: 'Datas válidas',
+      ok: false,
+      detail: 'Carregue o período selecionado antes de gerar.',
+    };
+  }
+
+  if (period.startDate !== input.startDate || period.endDate !== input.endDate) {
+    return {
+      id: 'dates',
+      label: 'Datas válidas',
+      ok: false,
+      detail: 'O período exibido não corresponde às datas selecionadas. Clique em Atualizar dados.',
+    };
+  }
+
+  const invalidDay = period.days.find(
+    (day) => !isIsoDate(day.date) || day.date < period.startDate || day.date > period.endDate,
+  );
+  if (invalidDay) {
+    return {
+      id: 'dates',
+      label: 'Datas válidas',
+      ok: false,
+      detail: `A data ${invalidDay.date} está fora do período carregado.`,
+    };
+  }
+
+  return {
+    id: 'dates',
+    label: 'Datas válidas',
+    ok: true,
+    detail: `${formatIsoDate(input.startDate)} a ${formatIsoDate(input.endDate)}`,
+  };
+}
+
+function validateCompleteDataCheck(input: GenerationValidationInput): GenerationCheck {
+  const template = input.template;
+  const period = input.result?.period;
+  if (!template || !period) {
+    return {
+      id: 'complete',
+      label: 'Dados completos',
+      ok: false,
+      detail: 'É necessário ter template e dados de maré para conferir os horários.',
+    };
+  }
+
+  const problems: string[] = [];
+  const boxes = template.objects.filter((object) => object.type === 'day-box');
+  const daysByDate = new Map(period.days.map((day) => [day.date, day]));
+
+  for (const box of boxes) {
+    const day = box.date
+      ? daysByDate.get(box.date)
+      : period.days[box.dayIndex - 1];
+    const expected = box.eventCount;
+    const received = day?.events.length ?? 0;
+
+    if (!day) {
+      if (box.date) {
+        problems.push(
+          `${formatIsoDate(box.date)}:\n- Dados de maré incompletos.\n- Esperados ${expected} eventos.\n- Recebidos 0 eventos.`,
+        );
+      }
+      continue;
+    }
+
+    const validEvents = day.events.filter(
+      (event) => TIDE_TIME_PATTERN.test(event.time) && Number.isFinite(event.height),
+    );
+    if (validEvents.length === 0) {
+      problems.push(
+        `${formatIsoDate(day.date)}:\n- Dados de maré incompletos.\n- Esperados ${expected} eventos.\n- Recebidos ${received} eventos.`,
+      );
+    }
+  }
+
+  if (problems.length > 0) {
+    return {
+      id: 'complete',
+      label: 'Dados completos',
+      ok: false,
+      detail: problems.join('\n\n'),
+    };
+  }
+
+  return {
+    id: 'complete',
+    label: 'Dados completos',
+    ok: true,
+    detail: 'Horários e alturas conferidos para as boxes do template.',
+  };
+}
+
+function validateCanvasCheck(input: GenerationValidationInput): GenerationCheck {
+  const template = input.template;
+  if (!template) {
+    return {
+      id: 'canvas',
+      label: 'Canvas válido',
+      ok: false,
+      detail: 'O canvas só pode ser validado com um template carregado.',
+    };
+  }
+
+  if (!isAllowedCanvasSize(template.width, template.height)) {
+    return {
+      id: 'canvas',
+      label: 'Canvas válido',
+      ok: false,
+      detail: `A resolução ${template.width} × ${template.height} precisa ser 16:9.`,
+    };
+  }
+
+  if (countDayBoxes(template) === 0) {
+    return {
+      id: 'canvas',
+      label: 'Canvas válido',
+      ok: false,
+      detail: 'O template precisa de pelo menos uma box de dia para gerar a tábua.',
+    };
+  }
+
+  return {
+    id: 'canvas',
+    label: 'Canvas válido',
+    ok: true,
+    detail: `${formatCanvasSize(template.width, template.height)} · ${countDayBoxes(template)} box(es)`,
+  };
+}
+
 export function withResolvedBindings(template: Template, values: BindingValues): Template {
   return {
     ...template,
@@ -362,6 +785,7 @@ export function dayBoxKeys(dayIndex: number, eventCount = 4, date?: string): str
   const keys = [
     `${prefix}_data`,
     `${prefix}_semana`,
+    `${prefix}_cabecalho`,
     `${prefix}_nascer_sol`,
     `${prefix}_por_sol`,
     `${prefix}_fase_lunar`,
@@ -445,12 +869,12 @@ export function chunkTideDays(days: TideDay[], size = DAYS_PER_CANVAS): TideDay[
 }
 
 export function buildTideBindings(period: TidePeriod, days = period.days): BindingValues {
+  const start = days[0]?.date ?? period.startDate;
+  const end = days[days.length - 1]?.date ?? period.endDate;
   const values: Record<string, string> = {
-    local: period.location,
-    periodo:
-      days.length > 0
-        ? `${formatIsoDate(days[0].date)} a ${formatIsoDate(days[days.length - 1].date)}`
-        : `${formatIsoDate(period.startDate)} a ${formatIsoDate(period.endDate)}`,
+    local: 'PORTO DE CABEDELO - PB',
+    periodo: `${formatIsoDate(start)} a ${formatIsoDate(end)}`,
+    periodo_extenso: formatPeriodExtenso(start, end),
   };
 
   days.forEach((day, dayIndex) => {
@@ -460,6 +884,7 @@ export function buildTideBindings(period: TidePeriod, days = period.days): Bindi
     for (const prefix of prefixes) {
       values[`${prefix}_data`] = formatIsoDate(day.date);
       values[`${prefix}_semana`] = capitalize(day.weekday);
+      values[`${prefix}_cabecalho`] = formatDayHeading(day.date, day.weekday);
       if (
         period.latitude !== undefined &&
         period.longitude !== undefined &&
@@ -482,7 +907,7 @@ export function buildTideBindings(period: TidePeriod, days = period.days): Bindi
       const eventNumber = eventIndex + 1;
       for (const prefix of prefixes) {
         values[`${prefix}_mare_${eventNumber}_hora`] = event.time;
-        values[`${prefix}_mare_${eventNumber}_altura`] = `${formatHeight(event.height)} m`;
+        values[`${prefix}_mare_${eventNumber}_altura`] = formatHeight(event.height);
         values[`${prefix}_mare_${eventNumber}_tipo`] = tideTypeLabel(event.type);
       }
     });
@@ -501,7 +926,7 @@ export function resolveTemplateText(object: TemplateTextObject, values: BindingV
 }
 
 export function createTideTableTemplate(): Template {
-  return createLayoutTemplate('week');
+  return createLayoutTemplate('tv');
 }
 
 export function createLayoutTemplate(
@@ -516,8 +941,13 @@ export function createLayoutTemplate(
     name: size?.name ?? layoutTemplateName(layout),
     width: TEMPLATE_CANVAS_WIDTH,
     height: TEMPLATE_CANVAS_HEIGHT,
-    background: '#0f241f',
-    objects: [...headerObjects(layout), ...layoutDayBoxes(layout, dates)],
+    background: BRAND_CREAM,
+    objects: [
+      ...headerObjects(layout),
+      ...layoutDayBoxes(layout, dates),
+      ...layoutDayAccessories(layout, dates),
+      ...footerObjects(),
+    ],
   };
 
   if (width === TEMPLATE_CANVAS_WIDTH && height === TEMPLATE_CANVAS_HEIGHT) {
@@ -532,11 +962,15 @@ function layoutTemplateName(layout: TemplateLayoutId): string {
     return 'Tábua do dia';
   }
 
+  if (layout === 'week') {
+    return 'Tábua semanal';
+  }
+
   if (layout === 'month') {
     return 'Tábua do mês';
   }
 
-  return 'Tábua semanal';
+  return 'Tábua de Marés';
 }
 
 export function monthIsoDates(isoDate: string): string[] {
@@ -553,41 +987,198 @@ export function weekIsoDates(startDate: string): string[] {
   return Array.from({ length: 7 }, (_, index) => addIsoDays(startDate, index));
 }
 
+export function tvIsoDates(startDate: string): string[] {
+  return Array.from({ length: DAYS_PER_CANVAS }, (_, index) => addIsoDays(startDate, index));
+}
+
+function fx(value: number): number {
+  return (value * TEMPLATE_CANVAS_WIDTH) / 1400;
+}
+
+function fy(value: number): number {
+  return (value * TEMPLATE_CANVAS_HEIGHT) / 800;
+}
+
 function headerObjects(layout: TemplateLayoutId): TemplateObject[] {
-  const title =
-    layout === 'day' ? 'Tábua de Marés do dia' : layout === 'month' ? 'Tábua de Marés do mês' : 'Tábua de Marés';
+  const title = 'TÁBUA DE MARÉS';
+  const center = TEMPLATE_CANVAS_WIDTH / 2;
+  const logoWidth = fx(48);
+  const logoHeight = fy(32);
+
   return [
-    rectObject('header-bar', 0, 0, TEMPLATE_CANVAS_WIDTH, 156, '#142821'),
-    textObject('hotel', 'Nínive Boutique Hotel', 56, 32, 18, '#c9a56a'),
-    textObject('title', title, 56, 58, layout === 'month' ? 42 : 52, '#f4ead6'),
-    textObject('period', '{{periodo}}', 56, 114, 22, '#d9e2dc', 'periodo'),
-    textObject('location', '{{local}}', 820, 114, 20, '#c9a56a', 'local'),
+    imageObject('corner-tl', concentricCirclesSrc(BRAND_ORANGE), fx(-150), fy(-150), fx(300), fy(300)),
+    imageObject('corner-tr', concentricCirclesSrc(BRAND_TEAL), fx(1250), fy(-150), fx(300), fy(300)),
+    imageObject('logo', NINIVE_LOGO_SRC, center - logoWidth / 2, fy(40), logoWidth, logoHeight),
+    textObject('hotel', 'NÍNIVE', center, fy(78), fy(36), BRAND_TEAL, {
+      originX: 'center',
+      fontFamily: FONT_DISPLAY,
+      fontWeight: 400,
+    }),
+    textObject('hotel-sub', 'BOUTIQUE HOTEL', center, fy(120), fy(11), BRAND_ORANGE, {
+      originX: 'center',
+      fontFamily: FONT_UI,
+      fontWeight: 700,
+    }),
+    textObject('title', title, center, fy(147), layout === 'month' ? fy(40) : fy(52), BRAND_INK, {
+      originX: 'center',
+      fontFamily: FONT_DISPLAY,
+      fontWeight: 700,
+    }),
+    textObject('period', '{{periodo_extenso}}', center, fy(203), fy(16), BRAND_TEAL, {
+      binding: 'periodo_extenso',
+      originX: 'center',
+      fontFamily: FONT_UI,
+      fontWeight: 700,
+    }),
+  ];
+}
+
+function footerObjects(): TemplateObject[] {
+  return [
+    textObject(
+      'footer-note',
+      'OS HORÁRIOS E ALTURAS ESTÃO EXPRESSOS EM HORÁRIO LOCAL (UTC -03:00)',
+      TEMPLATE_CANVAS_WIDTH / 2,
+      fy(749),
+      fy(11),
+      BRAND_MUTED,
+      {
+        originX: 'center',
+        fontFamily: FONT_UI,
+        fontWeight: 700,
+      },
+    ),
   ];
 }
 
 function layoutDayBoxes(layout: TemplateLayoutId, dates: string[]): TemplateDayBoxObject[] {
+  return dayBoxSlots(layout, dates).map((slot) =>
+    createDayBoxObject(
+      slot.dayIndex,
+      { left: slot.left, top: slot.top, width: slot.width, height: slot.height },
+      slot.date,
+      slot.variant,
+    ),
+  );
+}
+
+function layoutDayAccessories(layout: TemplateLayoutId, dates: string[]): TemplateObject[] {
+  if (layout === 'month') {
+    return [];
+  }
+
+  return dayBoxSlots(layout, dates).flatMap((slot) => [
+    imageObject(
+      `wave-${slot.dayIndex}`,
+      NINIVE_WAVE_SRC,
+      slot.left + slot.width / 2 - fx(20),
+      slot.top + slot.height + fy(16),
+      fx(40),
+      fy(16),
+    ),
+    textObject(
+      `porto-${slot.dayIndex}`,
+      '{{local}}',
+      slot.left + slot.width / 2,
+      slot.top + slot.height + fy(42),
+      fy(11),
+      BRAND_INK,
+      {
+        binding: 'local',
+        originX: 'center',
+        fontFamily: FONT_UI,
+        fontWeight: 700,
+      },
+    ),
+  ]);
+}
+
+function dayBoxSlots(
+  layout: TemplateLayoutId,
+  dates: string[],
+): Array<{
+  dayIndex: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  date?: string;
+  variant: DayBoxVariant;
+}> {
   if (layout === 'day') {
     return [
-      createDayBoxObject(1, { left: 48, top: 176, width: 1440, height: 656 }, dates[0], 'featured'),
+      {
+        dayIndex: 1,
+        left: fx(64),
+        top: fy(352),
+        width: fx(1272),
+        height: DAY_BOX_HEIGHT,
+        date: dates[0],
+        variant: 'featured',
+      },
     ];
   }
 
   if (layout === 'week') {
-    return placeBoxesInGrid(7, 7, 'standard', dates, { top: 176, height: 652 });
+    return placeBoxSlots(7, 7, 'standard', dates, { top: fy(352), height: DAY_BOX_HEIGHT, gap: fx(12) });
+  }
+
+  if (layout === 'tv') {
+    return placeCenteredRow(DAYS_PER_CANVAS, dates, {
+      top: fy(352),
+      width: DAY_BOX_WIDTH,
+      height: DAY_BOX_HEIGHT,
+      gap: fx(24),
+    });
   }
 
   const monthDates = dates.length > 0 ? dates : [];
   const count = Math.min(MAX_DAY_BOXES, Math.max(28, monthDates.length || 31));
-  return placeBoxesInGrid(count, 7, 'compact', monthDates, { top: 168, height: 672, gap: 8 });
+  return placeBoxSlots(count, 7, 'compact', monthDates, { top: fy(250), height: fy(430), gap: fx(8) });
 }
 
-function placeBoxesInGrid(
+function placeCenteredRow(
+  count: number,
+  dates: string[],
+  options: { top: number; width: number; height: number; gap: number },
+): Array<{
+  dayIndex: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  date?: string;
+  variant: DayBoxVariant;
+}> {
+  const rowWidth = count * options.width + (count - 1) * options.gap;
+  const left0 = (TEMPLATE_CANVAS_WIDTH - rowWidth) / 2;
+
+  return Array.from({ length: count }, (_, index) => ({
+    dayIndex: index + 1,
+    left: left0 + index * (options.width + options.gap),
+    top: options.top,
+    width: options.width,
+    height: options.height,
+    date: dates[index],
+    variant: 'standard' as const,
+  }));
+}
+
+function placeBoxSlots(
   count: number,
   columns: number,
   variant: DayBoxVariant,
   dates: string[],
   options: { top: number; height: number; gap?: number },
-): TemplateDayBoxObject[] {
+): Array<{
+  dayIndex: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  date?: string;
+  variant: DayBoxVariant;
+}> {
   const gap = options.gap ?? 12;
   const paddingX = 40;
   const rows = Math.ceil(count / columns);
@@ -598,17 +1189,15 @@ function placeBoxesInGrid(
   return Array.from({ length: count }, (_, index) => {
     const column = index % columns;
     const row = Math.floor(index / columns);
-    return createDayBoxObject(
-      index + 1,
-      {
-        left: paddingX + column * (width + gap),
-        top: options.top + row * (height + gap),
-        width,
-        height,
-      },
-      pinDates ? dates[index] : undefined,
+    return {
+      dayIndex: index + 1,
+      left: paddingX + column * (width + gap),
+      top: options.top + row * (height + gap),
+      width,
+      height,
+      date: pinDates ? dates[index] : undefined,
       variant,
-    );
+    };
   });
 }
 
@@ -631,9 +1220,9 @@ export function createDayBoxObject(
     variant,
     width: position.width ?? DAY_BOX_WIDTH,
     height: position.height ?? DAY_BOX_HEIGHT,
-    fill: '#21463c',
+    fill: BRAND_WHITE,
     eventCount: 4,
-    rx: variant === 'compact' ? 12 : 22,
+    rx: variant === 'compact' ? 10 : 16,
   };
 }
 
@@ -710,8 +1299,11 @@ export function toTemplateObject(source: SerializableCanvasObject): TemplateObje
       text: source.sourceText ?? source.text ?? '',
       fontSize: source.fontSize ?? 32,
       fontFamily: source.fontFamily ?? 'Georgia',
-      fill: typeof source.fill === 'string' ? source.fill : '#ffffff',
+      fill: typeof source.fill === 'string' ? source.fill : BRAND_INK,
       binding: source.binding?.trim() ? source.binding : undefined,
+      originX: source.originX,
+      fontWeight: source.fontWeight,
+      charSpacing: source.charSpacing,
     };
   }
 
@@ -756,6 +1348,22 @@ export function toTemplateObject(source: SerializableCanvasObject): TemplateObje
     };
   }
 
+  if (source.type === 'path') {
+    const pathData = source.path?.trim();
+    if (!pathData) {
+      return null;
+    }
+
+    return {
+      ...base,
+      type: 'path',
+      path: pathData,
+      fill: typeof source.fill === 'string' ? source.fill : 'transparent',
+      stroke: typeof source.stroke === 'string' ? source.stroke : BRAND_INK,
+      strokeWidth: source.strokeWidth ?? 2,
+    };
+  }
+
   return null;
 }
 
@@ -785,6 +1393,9 @@ function parseTemplateObject(value: unknown, index: number): TemplateObject {
       fontFamily: requiredString(value.fontFamily, `A fonte do objeto ${index + 1} é inválida.`),
       fill: requiredString(value.fill, `A cor do objeto ${index + 1} é inválida.`),
       binding,
+      originX: parseOriginX(value.originX),
+      fontWeight: parseFontWeight(value.fontWeight),
+      charSpacing: optionalNumber(value.charSpacing, undefined),
     };
   }
 
@@ -829,6 +1440,17 @@ function parseTemplateObject(value: unknown, index: number): TemplateObject {
     };
   }
 
+  if (value.type === 'path') {
+    return {
+      ...base,
+      type: 'path',
+      path: requiredString(value.path, `O traço do objeto ${index + 1} é inválido.`),
+      fill: optionalString(value.fill) ?? 'transparent',
+      stroke: requiredString(value.stroke, `A cor do traço do objeto ${index + 1} é inválida.`),
+      strokeWidth: optionalNumber(value.strokeWidth, 2),
+    };
+  }
+
   throw invalidTemplate(`O tipo do objeto ${index + 1} não é suportado.`);
 }
 
@@ -839,7 +1461,13 @@ function textObject(
   top: number,
   fontSize: number,
   fill: string,
-  binding?: string,
+  extra?: {
+    binding?: string;
+    originX?: 'left' | 'center' | 'right';
+    fontFamily?: string;
+    fontWeight?: string | number;
+    charSpacing?: number;
+  },
 ): TemplateTextObject {
   return {
     id,
@@ -851,38 +1479,139 @@ function textObject(
     angle: 0,
     text,
     fontSize,
-    fontFamily: 'Georgia',
+    fontFamily: extra?.fontFamily ?? 'Georgia',
     fill,
-    binding,
+    binding: extra?.binding,
+    originX: extra?.originX,
+    fontWeight: extra?.fontWeight,
+    charSpacing: extra?.charSpacing,
   };
 }
 
-function rectObject(
+function imageObject(
   id: string,
+  src: string,
   left: number,
   top: number,
   width: number,
   height: number,
-  fill: string,
-  rx = 0,
-): TemplateRectObject {
+): TemplateImageObject {
   return {
     id,
-    type: 'rect',
+    type: 'image',
     left,
     top,
     scaleX: 1,
     scaleY: 1,
     angle: 0,
+    src,
     width,
     height,
-    fill,
-    rx,
   };
 }
 
 function formatHeight(height: number): string {
-  return height.toFixed(2).replace('.', ',');
+  return (Math.round(height * 10) / 10).toFixed(1).replace('.', ',');
+}
+
+function formatDayHeading(isoDate: string, weekday: string): string {
+  const [, month, day] = isoDate.split('-');
+  return `${Number(day)} DE ${monthName(Number(month))} | ${weekday.replaceAll('-', ' ').toUpperCase()}`;
+}
+
+function formatPeriodExtenso(startIso: string, endIso: string): string {
+  const start = parseIsoParts(startIso);
+  const end = parseIsoParts(endIso);
+  if (start.month === end.month && start.year === end.year) {
+    return `MARÉS DE ${start.day} A ${end.day} DE ${start.monthName}`;
+  }
+
+  return `MARÉS DE ${start.day} DE ${start.monthName} A ${end.day} DE ${end.monthName}`;
+}
+
+function parseIsoParts(isoDate: string): { year: number; month: number; day: number; monthName: string } {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return { year, month, day, monthName: monthName(month) };
+}
+
+function monthName(month: number): string {
+  return [
+    'JANEIRO',
+    'FEVEREIRO',
+    'MARÇO',
+    'ABRIL',
+    'MAIO',
+    'JUNHO',
+    'JULHO',
+    'AGOSTO',
+    'SETEMBRO',
+    'OUTUBRO',
+    'NOVEMBRO',
+    'DEZEMBRO',
+  ][month - 1] ?? '';
+}
+
+function concentricCirclesSrc(color: string): string {
+  return (
+    'data:image/svg+xml;charset=utf-8,' +
+    encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300">
+        <g fill="none" stroke="${color}" stroke-width="1" opacity="0.30">
+          <circle cx="150" cy="150" r="149.5"/>
+          <circle cx="150" cy="150" r="119.5"/>
+          <circle cx="150" cy="150" r="89.5"/>
+        </g>
+      </svg>`,
+    )
+  );
+}
+
+export function isOutdatedDefaultTemplate(template: Template): boolean {
+  if (template.background !== BRAND_CREAM) {
+    return true;
+  }
+
+  if (
+    !template.objects.some((object) => object.type === 'text' && object.binding === 'periodo_extenso')
+  ) {
+    return true;
+  }
+
+  if (!template.objects.some((object) => object.type === 'text' && object.binding === 'local')) {
+    return true;
+  }
+
+  if (template.objects.some((object) => object.id === 'corner-bl' || object.id === 'corner-br')) {
+    return true;
+  }
+
+  const hotel = template.objects.find((object) => object.id === 'hotel');
+  if (hotel?.type === 'text' && hotel.fontFamily !== FONT_DISPLAY) {
+    return true;
+  }
+
+  const dayBox = template.objects.find((object) => object.type === 'day-box');
+  return Boolean(dayBox && dayBox.height > 320);
+}
+
+function parseOriginX(value: unknown): 'left' | 'center' | 'right' | undefined {
+  if (value === 'left' || value === 'center' || value === 'right') {
+    return value;
+  }
+
+  return undefined;
+}
+
+function parseFontWeight(value: unknown): string | number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === 'string' && value.trim() !== '') {
+    return value;
+  }
+
+  return undefined;
 }
 
 function isLegacyDayObject(object: TemplateObject): boolean {
